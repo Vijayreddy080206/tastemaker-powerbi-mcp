@@ -190,6 +190,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_file_names_the_same_version() {
+        let v = env!("CARGO_PKG_VERSION");
+        assert!(PLUGIN.contains(&format!("\"version\": \"{v}\"")) && include_str!("../scripts/start.cmd").contains(&format!("VERSION={v}")));
+    }
+
+    #[test]
     fn it_moves_in_and_out_without_a_trace() {
         let h = std::env::temp_dir().join(format!("tm_home_{}", std::process::id()));
         std::fs::remove_dir_all(&h).ok();

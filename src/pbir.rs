@@ -76,6 +76,18 @@ pub fn filter_only(t: &Table, id: &str, col: usize, level: usize) -> Value {
             "Where": [{"Condition": {"In": {"Expressions": [inner], "Values": [[{"Literal": {"Value": literal(t, col, level)}}]]}}}]}})
 }
 
+/// "Not the rows where this is empty", on one visual.
+pub fn filter_filled(table: &str, id: &str, col: &str, words: bool) -> Value {
+    let c = json!({"Column": {"Expression": {"SourceRef": {"Source": "t"}}, "Property": col}});
+    let mut none = vec![json!([{"Literal": {"Value": "null"}}])];
+    if words {
+        none.push(json!([{"Literal": {"Value": "''"}}]));
+    }
+    json!({"name": format!("filled_{id}"), "field": column(table, col), "type": "Categorical", "howCreated": "User",
+        "filter": {"Version": 2, "From": [{"Name": "t", "Entity": table, "Type": 0}],
+            "Where": [{"Condition": {"Not": {"Expression": {"In": {"Expressions": [c], "Values": none}}}}}]}})
+}
+
 /// "Only the n largest groups by this measure", on one visual.
 pub fn filter_top(table: &str, id: &str, col: &str, by: &str, n: usize) -> Value {
     let c = json!({"Column": {"Expression": {"SourceRef": {"Source": "t"}}, "Property": col}});
@@ -298,14 +310,28 @@ fn query(t: &Table, cols: &[&crate::data::Column]) -> String {
         Kind::Date => "type date",
         Kind::Text => "type text",
     };
-    let types: Vec<String> = cols.iter().filter(|c| c.made.is_none()).map(|c| format!("{{{}, {}}}", dq(&c.source), kind(c.kind))).collect();
+    let types: Vec<String> = cols.iter().filter(|c| c.made.is_none()).map(|c| format!("{{{}, {}}}", dq(&c.source), if c.messy { "type text" } else { kind(c.kind) })).collect();
     let culture = if t.cols.iter().any(|c| c.dmy) { "en-GB" } else { "en-US" };
     steps.push(format!("Typed = Table.TransformColumnTypes(Head, {{{}}}, \"{culture}\"),", types.join(", ")));
-    let gaps: Vec<String> = cols.iter().filter(|c| c.missing > 0 && c.kind != Kind::Text && c.made.is_none()).map(|c| format!("{{{}, null}}", dq(&c.source))).collect();
+    let gaps: Vec<String> = cols.iter().filter(|c| c.kind != Kind::Text && c.made.is_none() && !c.messy).map(|c| format!("{{{}, null}}", dq(&c.source))).collect();
     let mut last = "Typed".to_string();
     if !gaps.is_empty() {
         steps.push(format!("Gaps = Table.ReplaceErrorValues(Typed, {{{}}}),", gaps.join(", ")));
         last = "Gaps".into();
+    }
+    // Signs are taken off, stray words become empty, and spaces around words go: the next file may have them.
+    let tidy: Vec<String> = cols
+        .iter()
+        .filter(|c| c.made.is_none())
+        .filter_map(|c| match (c.messy, c.kind) {
+            (true, k) => Some(format!("{{{}, each try Number.FromText(Text.Remove(Text.Replace(Text.From(_, \"en-US\"), \"Rs.\", \"\"), {{\"\u{20b9}\", \"$\", \"\u{20ac}\", \"\u{a3}\", \"%\", \",\", \" \", \"R\", \"s\"}}), \"en-US\") otherwise null, {}}}", dq(&c.source), kind(k))),
+            (_, Kind::Text) => Some(format!("{{{}, Text.Trim, type text}}", dq(&c.source))),
+            _ => None,
+        })
+        .collect();
+    if !tidy.is_empty() {
+        steps.push(format!("Tidy = Table.TransformColumns({last}, {{{}}}),", tidy.join(", ")));
+        last = "Tidy".into();
     }
     for (i, c) in cols.iter().enumerate() {
         if let Some(m) = &c.made {
@@ -345,10 +371,14 @@ pub fn write_project(dir: &Path, name: &str, t: &Table, r: &Report) -> Result<Pa
         std::fs::write(&p, body).with_context(|| format!("cannot write {}", p.display()))
     };
     let (model, report) = (format!("{name}.SemanticModel"), format!("{name}.Report"));
-    // Pages from an earlier build would linger beside the new ones.
-    let old = dir.join(&report).join("definition").join("pages");
-    if old.exists() {
-        std::fs::remove_dir_all(&old).with_context(|| format!("cannot replace {}", old.display()))?;
+    // Anything left from an earlier build, or added by Power BI since, would contradict the new files: a language
+    // file of the old model is enough to keep the new one from opening.
+    let before: Vec<_> = [&model, &report].iter().map(|f| dir.join(f)).filter(|f| f.exists()).collect();
+    if !before.is_empty() && !dir.join(format!("{name}.tastemaker.json")).exists() {
+        anyhow::bail!("there already is a report called {name} in that folder, and it was not built here. Choose another name");
+    }
+    for old in before.iter().flat_map(|f| ["definition", "StaticResources", ".pbi"].map(|x| f.join(x))).filter(|f| f.exists()) {
+        std::fs::remove_dir_all(&old).with_context(|| format!("cannot replace {}. If the report is open in Power BI Desktop, close it first", old.display()))?;
     }
     let pretty = |v: &Value| serde_json::to_string_pretty(v).unwrap_or_default();
     save(format!("{model}/definition.pbism"), pretty(&json!({"$schema": "https://developer.microsoft.com/json-schemas/fabric/item/semanticModel/definitionProperties/1.0.0/schema.json", "version": "4.2", "settings": {}})))?;

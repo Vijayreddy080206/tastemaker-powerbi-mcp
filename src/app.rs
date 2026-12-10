@@ -184,7 +184,10 @@ pub fn photo(pbip: &Path, out: Option<&Path>, scale: f64) -> Result<Reply> {
     }
     let recipe: Option<Recipe> = std::fs::read(recipe_path(&pbip)).ok().and_then(|b| serde_json::from_slice(&b).ok());
     let want: Vec<String> = recipe.iter().flat_map(|r| r.expect.keys().cloned()).collect();
-    let folder = out.map(Path::to_path_buf).unwrap_or_else(|| pbip.parent().unwrap_or(Path::new(".")).to_path_buf());
+    let folder = out.map(Path::to_path_buf).unwrap_or_else(|| pbip.parent().unwrap_or(Path::new(".")).join(".tastemaker").join("previews"));
+    if let Some(x) = crate::project::Project::open(&pbip).map(|p| p.languages()).unwrap_or_default().first() {
+        bail!("this project would not open in Power BI Desktop: {x}");
+    }
     let shot = photograph(&pbip, &folder, &want, scale.clamp(1.0, 3.0))?;
     let mut r = Reply::default();
     for (name, f) in &shot.photos {

@@ -18,6 +18,25 @@ Use the `tastemaker` tools. They do the statistics, layout, colour and checking.
 7. Look at every picture as a strict designer would: anything cut off, crowded, empty, misaligned or hard to read? Any title that says nothing? Fix the story or choose another design, and build again.
 8. Show the pictures. Give the path of the `.pbip` file, and mention that it asks for one refresh when first opened.
 
+## Pages and charts
+
+One page is usually enough. Add `pages` only for questions the reader really has, and name each after its subject. Never add analysis, detail or about pages out of habit; `extras` is for when someone asks.
+
+Choose each chart by its question, and use at least three different kinds on a page with four charts:
+
+| Question | Chart |
+|---|---|
+| Who is ahead? | `bars` |
+| What is it made of? | `treemap`, `donut` (up to 5 parts) |
+| Do two numbers go together? | `scatter` |
+| How is a number spread? | `histogram` |
+| Who is above or below average? | `deviation` |
+| How close are the groups? | `strip` |
+| How did it change? | `line`, `area`, `combo` |
+| Two groupings at once? | `matrix`, `stack`, `multiples` |
+
+Do not build a headline on a group with fewer than 5 rows.
+
 ## Writing the story
 
 Write like a good analyst to a busy manager: calm, exact, no hype.

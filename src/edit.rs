@@ -47,7 +47,8 @@ pub struct NewVisual {
 }
 
 /// Plain chart names and what Power BI calls them: (name, type, role of the groups, role of the values, role of the second grouping).
-pub const CHARTS: [(&str, &str, &str, &str, &str); 16] = [
+pub const CHARTS: [(&str, &str, &str, &str, &str); 17] = [
+    ("combo", "lineClusteredColumnComboChart", "Category", "Y", "Series"),
     ("bar", "clusteredBarChart", "Category", "Y", "Series"),
     ("column", "clusteredColumnChart", "Category", "Y", "Series"),
     ("stacked_bar", "barChart", "Category", "Y", "Series"),
@@ -163,6 +164,7 @@ pub fn bind(p: &Project, &(name, _, group, value, second): &Kind, v: &NewVisual)
         let role = match (name, i) {
             ("scatter", 0) => "X",
             ("scatter", 2) => "Size",
+            ("combo", 1..) => "Y2",
             _ => value,
         };
         roles.entry(role).or_default().push(field);
@@ -277,6 +279,31 @@ pub fn change_visuals(p: &Project, changes: &[Value]) -> Result<String> {
                 bail!("a {now} cannot simply become a {k}, because it holds its fields differently. Add a new visual and delete this one");
             }
             v["visual"]["visualType"] = json!(to.1);
+        }
+        if let Some(u) = x["units"].as_str() {
+            let n = match u {
+                "none" => 1.0,
+                "thousands" => 1e3,
+                "millions" => 1e6,
+                "auto" => 0.0,
+                _ => bail!("units are none, thousands, millions or auto"),
+            };
+            let mut l = v.pointer("/visual/objects/labels/0/properties").cloned().unwrap_or(json!({"show": yes(true)}));
+            l["labelDisplayUnits"] = num(n);
+            if let Some(places) = x["decimals"].as_f64() {
+                l["labelPrecision"] = num(places);
+            }
+            v["visual"]["objects"]["labels"] = one(l);
+        }
+        if let Some(m) = x["slicer"].as_str() {
+            let (mode, single) = match m {
+                "dropdown" => ("Dropdown", false),
+                "list" => ("Basic", false),
+                "single" => ("Dropdown", true),
+                _ => bail!("a slicer is a dropdown, a list, or single for one choice at a time"),
+            };
+            v["visual"]["objects"]["data"] = one(json!({"mode": text(mode)}));
+            v["visual"]["objects"]["selection"] = one(json!({"strictSingleSelect": yes(single)}));
         }
         let mut what = format!("changed {id}");
         if ["category", "values", "series"].iter().any(|k| !x[*k].is_null()) {

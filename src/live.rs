@@ -252,6 +252,9 @@ pub fn add_tally(t: &mut Table, name: &str, conditions: &[Filter]) {
         last_month: 0,
         made: Some(made),
         of: None,
+        money: "",
+        percent: false,
+        messy: false,
     });
 }
 
@@ -311,6 +314,9 @@ pub fn add_ranges(t: &mut Table, c: usize, limit: Option<f64>) -> Option<usize> 
         last_month: 0,
         made: Some(made),
         of: Some((c, here.iter().map(|h| if *h == 0 { f64::NEG_INFINITY } else { cuts[h - 1] }).collect())),
+        money: "",
+        percent: false,
+        messy: false,
     };
     t.cols.push(new);
     Some(t.cols.len() - 1)
@@ -450,7 +456,7 @@ impl Metric {
 
     pub fn money(&self, t: &Table) -> &'static str {
         match self {
-            Metric::Sum(c) | Metric::Avg(c) | Metric::Min(c) | Metric::Max(c) | Metric::Median(c) => currency(&t.cols[*c].name),
+            Metric::Sum(c) | Metric::Avg(c) | Metric::Min(c) | Metric::Max(c) | Metric::Median(c) => t.cols[*c].money,
             _ => "",
         }
     }
@@ -495,8 +501,14 @@ impl Metric {
         matches!(self, Metric::Avg(_) | Metric::Median(_)) && self.eval(t, &[]).abs() >= 1000.0
     }
 
+    /// Whether the number is a percentage already, as in 46 for 46%.
+    pub fn percent(&self, t: &Table) -> bool {
+        matches!(self, Metric::Avg(c) | Metric::Min(c) | Metric::Max(c) | Metric::Median(c) if t.cols[*c].percent)
+    }
+
     pub fn format(&self, t: &Table) -> String {
         match self {
+            _ if self.percent(t) => "0.0\\%".into(),
             Metric::Avg(_) | Metric::Median(_) if self.coarse(t) => format!("{}#,0", self.money(t)),
             Metric::Min(_) | Metric::Max(_) => format!("{}#,0.##", self.money(t)),
             Metric::Median(_) => format!("{}#,0.00", self.money(t)),
@@ -610,7 +622,16 @@ impl Value {
         };
         let metric = Metric::parse(t, m)?;
         let mut filters = vec![];
-        for c in cond.map(|c| c.split(" and ").collect::<Vec<_>>()).unwrap_or_default() {
+        let mut tests: Vec<String> = vec![];
+        for piece in cond.map(|c| c.split(" and ").collect::<Vec<_>>()).unwrap_or_default() {
+            // "Rating=4.5 and above and Region=North": only what starts with a column begins a new condition.
+            let fresh = piece.find(['=', '<', '>']).is_some_and(|i| t.find(&piece[..i]).is_ok());
+            match tests.last_mut() {
+                Some(l) if !fresh && parse_filter(t, piece).is_err() && !piece.contains(['=', '<', '>']) => *l += &format!(" and {piece}"),
+                _ => tests.push(piece.into()),
+            }
+        }
+        for c in &tests {
             filters.push(parse_filter(t, c)?);
         }
         let format = if !format.is_empty() {
@@ -618,6 +639,7 @@ impl Value {
         } else {
             match &metric {
                 Metric::Count => "#",
+                _ if metric.percent(t) => "pc",
                 Metric::Sum(_) => "$",
                 Metric::Avg(_) | Metric::Median(_) if metric.coarse(t) => "$",
                 Metric::Avg(_) | Metric::Median(_) => "$2",
@@ -626,7 +648,7 @@ impl Value {
             }
             .to_string()
         };
-        if !["#", "%", "%1", "$", "$2", "1", "2", "k", "ten", "Ten"].contains(&format.as_str()) {
+        if !["#", "%", "%1", "$", "$2", "1", "2", "k", "ten", "Ten", "pc"].contains(&format.as_str()) {
             bail!("\"{format}\" is not a format; use #, %, %1, $, $2, 1, 2, k or ten");
         }
         Ok(Value { metric, filters, format, change: None })
@@ -665,6 +687,7 @@ impl Value {
         let say = |v: f64, places: usize| written(v, places, region());
         match self.format.as_str() {
             "#" => say(v, 0),
+            "pc" => format!("{}%", say(v, 1)),
             // Rounding may not turn a few into none, or nearly all into all.
             "%" if v > 0.0 && v < 0.005 => "under 1%".into(),
             "%" if (0.995..1.0).contains(&v) => "over 99%".into(),
@@ -707,6 +730,7 @@ impl Value {
         let local = region().name.map(|n| format!(", \"{n}\"")).unwrap_or_default();
         match self.format.as_str() {
             "#" => say(&x, 0, most),
+            "pc" => format!("{} & \"%\"", say(&x, 1, most)),
             "%" => format!("SWITCH(TRUE(), {x} > 0 && {x} < 0.005, \"under 1%\", {x} >= 0.995 && {x} < 1, \"over 99%\", FORMAT({x}, \"0%\"))"),
             "%1" => format!("FORMAT({x}, \"0.0%\"{local})"),
             "+%" => format!("VAR moved_by = ROUND({x} * 100, 0) RETURN IF(moved_by = 0, \"no change\", IF(moved_by > 0, \"up \", \"down \") & {} & \"%\")", say("ABS(moved_by)", 0, 0.0)),
@@ -750,8 +774,13 @@ fn parts(t: &Table, text: &str) -> Result<Vec<Part>> {
         if i > 0 {
             out.push(Part::Text(rest[..i].into()));
         }
-        out.push(Part::Value(Value::parse(t, &rest[i + 1..end])?));
+        let v = Value::parse(t, &rest[i + 1..end])?;
         rest = &rest[end + 1..];
+        // The writer may have put the sign there already.
+        if v.format == "pc" {
+            rest = rest.strip_prefix('%').unwrap_or(rest);
+        }
+        out.push(Part::Value(v));
     }
     if !rest.is_empty() {
         out.push(Part::Text(rest.into()));
@@ -875,10 +904,11 @@ impl Live {
         if !self.moves() {
             return Ok(main);
         }
-        let body = if when.is_empty() {
+        let here = self.present(t)?;
+        let body = if when.is_empty() && here.is_empty() {
             main
         } else {
-            let mut c = vec![];
+            let mut c = here;
             for w in when {
                 let (a, op, b) = condition(t, w)?;
                 c.push(format!("{} {op} {}", a.dax(t), b.dax(t)));
@@ -886,6 +916,39 @@ impl Live {
             format!("IF({}, {main}, {})", c.join(" && "), sentence_dax(t, other.unwrap_or(""))?)
         };
         Ok(format!("IF(ISBLANK({}), \"\", {body})", cq(&Metric::Count.name(t))))
+    }
+
+    /// What to say when the groups the sentence is about are filtered out, unless the writer said so.
+    pub fn or(&self, other: &str) -> Live {
+        match self {
+            Live::Plain(text) if text.contains(" where ") => Live::Guarded { text: text.clone(), when: vec![], otherwise: Some(other.into()) },
+            Live::Guarded { text, when, otherwise: None } => Live::Guarded { text: text.clone(), when: when.clone(), otherwise: Some(other.into()) },
+            x => x.clone(),
+        }
+    }
+
+    /// Conditions that the groups named in the sentence are among the rows in view. Without them a filter
+    /// turns "Laptops average 37,000" into "Laptops average 0".
+    fn present(&self, t: &Table) -> Result<Vec<String>> {
+        let (text, when, _) = self.fields();
+        let mut values: Vec<Value> = parts(t, text)?.into_iter().filter_map(|p| if let Part::Value(v) = p { Some(v) } else { None }).collect();
+        for w in when {
+            let (a, _, b) = condition(t, w)?;
+            values.extend([a, b].into_iter().filter_map(|s| if let Side::Value(v) = s { Some(v) } else { None }));
+        }
+        let mut out: Vec<String> = vec![];
+        for v in values {
+            let f: Vec<&Filter> = v.filters.iter().filter(|f| !matches!(f.1, Test::Recent(..))).collect();
+            if f.is_empty() || Metric::Count.eval(t, &v.filters) == 0.0 {
+                continue;
+            }
+            let keep: Vec<String> = f.iter().map(|f| format!("KEEPFILTERS({})", filter_dax(t, f))).collect();
+            let c = format!("NOT ISEMPTY(CALCULATETABLE({}, {}))", tq(&t.name), keep.join(", "));
+            if !out.contains(&c) {
+                out.push(c);
+            }
+        }
+        Ok(out)
     }
 
     /// Every metric the sentence needs a measure for.
@@ -954,6 +1017,16 @@ pub mod tests {
         let claim = |who: &str| Live::Guarded { text: "None.".into(), when: vec![format!("{{rate:Subscribed where Gender={who}}} = 0")], otherwise: Some("{rate:Subscribed|%} overall".into()) };
         assert_eq!(claim("Female").eval(&t).unwrap(), "None.");
         assert_eq!(claim("Male").eval(&t).unwrap(), "30% overall");
+    }
+
+    #[test]
+    fn a_sentence_gives_way_when_its_group_is_filtered_out() {
+        let t = shop();
+        let l = Live::from("Women spend {avg:Spend (USD) where Gender=Female}").or("Spend by gender");
+        let d = l.dax(&t).unwrap();
+        assert!(d.contains("NOT ISEMPTY(CALCULATETABLE(") && d.contains("KEEPFILTERS(") && d.ends_with("\"Spend by gender\"))"), "{d}");
+        assert!(l.eval(&t).unwrap().starts_with("Women spend $"));
+        assert!(!Live::from("{count} orders").dax(&t).unwrap().contains("ISEMPTY"));
     }
 
     #[test]

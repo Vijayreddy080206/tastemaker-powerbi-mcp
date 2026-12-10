@@ -369,6 +369,7 @@ pub fn check_keys(hint: Option<&str>) -> Result<Reply> {
 
 pub fn check_project(p: &Project) -> Result<Reply> {
     let mut o: Vec<String> = p.broken();
+    o.extend(p.languages());
     if let Some(m) = &p.model {
         let measures: Vec<String> = m.measures().map(|x| x.1.name.clone()).collect();
         let columns: Vec<(String, String)> = m.columns().map(|x| (x.0.name.clone(), x.1.name.clone())).collect();

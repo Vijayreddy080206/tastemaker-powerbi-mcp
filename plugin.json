@@ -1,7 +1,7 @@
 {
   "name": "tastemaker",
   "displayName": "Tastemaker for Power BI",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "A Power BI expert with taste. Designs professional reports from CSV and Excel files, gives old dashboards a new look, and looks after models, measures and DAX.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [

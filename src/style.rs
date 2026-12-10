@@ -170,10 +170,10 @@ pub fn hash(s: &str) -> u64 {
 }
 
 /// Layouts for work: neutral paper, one muted colour, several pages.
-pub const PRO: [&str; 4] = ["executive", "analyst", "briefing", "scorecard"];
+pub const PRO: [&str; 7] = ["executive", "analyst", "briefing", "scorecard", "mosaic", "columns", "sidebar"];
 /// Layouts for attention: a single bold page for a talk, a post or a newsletter.
 pub const BOLD: [&str; 6] = ["broadsheet", "poster", "ledger", "duel", "atlas", "memo"];
-pub const ALL: [&str; 10] = ["executive", "analyst", "briefing", "scorecard", "broadsheet", "poster", "ledger", "duel", "atlas", "memo"];
+pub const ALL: [&str; 13] = ["executive", "analyst", "briefing", "scorecard", "mosaic", "columns", "sidebar", "broadsheet", "poster", "ledger", "duel", "atlas", "memo"];
 
 /// What the data is about, from the words in its headers.
 pub fn domain(t: &Table) -> &'static str {
@@ -334,6 +334,9 @@ fn reason(kind: &str) -> &'static str {
         "analyst" => "Filters and figures in a side rail, charts in the open. For people who slice the data all day.",
         "briefing" => "One chart carries the argument, with the supporting points beside it. For decisions and meetings.",
         "scorecard" => "The full ranking first, with the figures above it. For reviews that go line by line.",
+        "mosaic" => "A tall main chart with figures and smaller charts fitted around it. For one page that has to show several sides of a subject.",
+        "columns" => "Three columns, each headed by a figure. For subjects with two or three themes of equal weight.",
+        "sidebar" => "Message and figures on a quiet field of colour, the evidence beside it. For reports with a clear point and a brand colour.",
         "broadsheet" => "Reads like a newspaper page: one headline carries the finding, and the rest is arranged around it by importance.",
         "poster" => "One number, very large. For a finding strong enough to stand alone on a screen or a slide.",
         "ledger" => "A dense working page with a full ranked table, for people who come back every day to look things up.",

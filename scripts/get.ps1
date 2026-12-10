@@ -3,8 +3,8 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $root = Split-Path $PSScriptRoot
-$repository = (Get-Content (Join-Path $root 'plugin.json') -Raw | ConvertFrom-Json).repository.TrimEnd('/')
-$from = "$repository/releases/latest/download"
+$plugin = Get-Content (Join-Path $root 'plugin.json') -Raw | ConvertFrom-Json
+$from = "$($plugin.repository.TrimEnd('/'))/releases/download/v$($plugin.version)"
 $bin = Join-Path $root 'bin'
 $new = Join-Path $bin 'download.tmp'
 New-Item -ItemType Directory -Force $bin | Out-Null
@@ -16,3 +16,4 @@ $got = (Get-FileHash $new -Algorithm SHA256).Hash
 Remove-Item "$new.sha256"
 if ($got -ne $want) { Remove-Item $new; throw 'The download does not match its checksum, so it was thrown away.' }
 Move-Item $new (Join-Path $bin 'tastemaker.exe') -Force
+Set-Content (Join-Path $bin "$($plugin.version).txt") 'This version is installed.'

@@ -1,6 +1,6 @@
 [package]
 name = "tastemaker"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 description = "A Power BI expert with taste: an MCP server that designs professional reports and looks after models and DAX."
 license = "MIT"

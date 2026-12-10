@@ -111,9 +111,12 @@ pub fn dots(t: &Table, by: usize, order: &[usize], m: &Metric, (w, h): (i64, i64
 pub fn strip(t: &Table, by: usize, m: &Metric, (w, h): (i64, i64), k: &Skin, body: &str) -> String {
     let c = &t.cols[by];
     let (col, me) = (format!("{}{}", tq(&t.name), cq(&c.name)), cq(&m.name(t)));
+    let big = c.counts.iter().filter(|n| **n >= 5).count();
+    let enough = if big >= 3 { 5 } else { 1 };
+    let named = big <= 8;
     let pad = 14;
     let size = (h / 8).clamp(12, 16);
-    let (mid, r, lane) = (h / 2, (h / 18).clamp(5, 9), (h / 9).clamp(9, 18));
+    let (mid, r, lane) = (h * 54 / 100, (h / 18).clamp(5, 9), if named { (h / 5).clamp(14, 44) } else { (h / 9).clamp(9, 18) });
     let x = |v: &str| format!("({pad} + INT(DIVIDE({v} - low, high - low, 0) * {}))", w - 2 * pad);
     let mut d = Draw::new(w, h);
     d.put(&format!("<g font-family='{}' font-size='{size}'><line x1='{pad}' x2='{}' y1='{mid}' y2='{mid}' stroke='{}'/>", face(body), w - pad, ink(&k.line)));
@@ -121,20 +124,37 @@ pub fn strip(t: &Table, by: usize, m: &Metric, (w, h): (i64, i64), k: &Skin, bod
     d.calc(&x("typical"));
     d.put("' x2='");
     d.calc(&x("typical"));
-    d.put(&format!("' y1='{}' y2='{}' stroke='{}' stroke-width='2'/>", mid - 2 * lane - r, mid + 2 * lane, ink(&k.ink)));
+    d.put(&format!("' y1='{}' y2='{}' stroke='{}' stroke-width='2'/>", size + 6, h - 4, ink(&k.line)));
     d.calc(&format!("CONCATENATEX(ranked, \"<circle cx='\" & {} & \"' cy='\" & {} + MOD([@r], 3) * {lane} & \"' r='{r}' fill='\" & IF([@v] = high || [@v] = low, \"{}\", \"{}\") & \"'/>\", \"\")", x("[@v]"), mid - lane, ink(&k.accent), ink(&k.quiet)));
     let foot = h - 6;
-    d.put(&format!("<text x='0' y='{foot}' fill='{}'>", ink(&k.ink)));
-    d.calc(&format!("{} & \" \" & {}", safe_dax("lowest"), shown(t, m, "low")));
-    d.put(&format!("</text><text x='{w}' y='{foot}' text-anchor='end' fill='{}'>", ink(&k.ink)));
-    d.calc(&format!("{} & \" \" & {}", safe_dax("highest"), shown(t, m, "high")));
-    d.put(&format!("</text><text y='{size}' fill='{}' text-anchor='middle' x='", ink(&k.soft)));
+    if named {
+        // Each name stands on the side of its dot that has room.
+        d.calc(&format!(
+            "CONCATENATEX(ranked, VAR at_x = {} RETURN \"<text fill='{}' y='\" & {} + MOD([@r], 3) * {lane} & \"' x='\" & IF(at_x > {half}, at_x - {gap} & \"' text-anchor='end'>\", at_x + {gap} & \"'>\") & {} & \" \" & {} & \"</text>\", \"\")",
+            x("[@v]"),
+            ink(&k.ink),
+            mid - lane + size / 3,
+            safe_dax(&col),
+            shown(t, m, "[@v]"),
+            half = w / 2,
+            gap = r + 6
+        ));
+        d.put("<g>");
+    } else {
+        d.put(&format!("<text x='0' y='{foot}' fill='{}'>", ink(&k.ink)));
+        d.calc(&format!("{} & \" \" & {}", safe_dax("lowest"), shown(t, m, "low")));
+        d.put(&format!("</text><text x='{w}' y='{foot}' text-anchor='end' fill='{}'>", ink(&k.ink)));
+        d.calc(&format!("{} & \" \" & {}", safe_dax("highest"), shown(t, m, "high")));
+        d.put("</text><g>");
+    }
+    d.put(&format!("<text y='{size}' fill='{}' text-anchor='middle' x='", ink(&k.soft)));
     d.calc(&x("typical"));
     d.put("'>average ");
     d.calc(&shown(t, m, "typical"));
-    d.put("</text></g>");
+    d.put("</text></g></g>");
     format!(
-        "VAR each_one = FILTER(ADDCOLUMNS(VALUES({col}), \"@v\", {me}), NOT ISBLANK([@v]))\nVAR low = MINX(each_one, [@v])\nVAR high = MAXX(each_one, [@v])\nVAR typical = {me}\nVAR lowest = MAXX(TOPN(1, each_one, [@v], ASC), {col})\nVAR highest = MAXX(TOPN(1, each_one, [@v], DESC), {col})\nVAR ranked = ADDCOLUMNS(each_one, \"@r\", RANKX(each_one, [@v], , ASC, Dense))\nRETURN\n    {}",
+        "VAR each_one = FILTER(ADDCOLUMNS(VALUES({col}), \"@v\", {me}), NOT ISBLANK([@v]) && NOT ISBLANK({col}) && CALCULATE(COUNTROWS({})) >= {enough})\nVAR low = MINX(each_one, [@v])\nVAR high = MAXX(each_one, [@v])\nVAR typical = {me}\nVAR lowest = MAXX(TOPN(1, each_one, [@v], ASC), {col})\nVAR highest = MAXX(TOPN(1, each_one, [@v], DESC), {col})\nVAR ranked = ADDCOLUMNS(each_one, \"@r\", RANKX(each_one, [@v], , ASC, Dense))\nRETURN\n    {}",
+        tq(&t.name),
         d.done()
     )
 }

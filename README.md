@@ -12,7 +12,7 @@ Tastemaker is an MCP server that designs professional Power BI reports, gives ol
 takes care of models, measures and DAX. It is one small program written in Rust. It runs on your computer,
 talks to nothing but Power BI Desktop, and needs nothing else installed.
 
-![Four reports designed by Tastemaker, photographed in Power BI Desktop](docs/layouts.png)
+![Pages designed by Tastemaker, photographed in Power BI Desktop](docs/layouts.png)
 
 ## Why
 
@@ -31,10 +31,9 @@ Tastemaker does it differently.
 - **It checks its work.** It opens a throwaway copy in Power BI Desktop, photographs every page, and compares
   every number with your file.
 
-Every report built from a file has pages that belong together: an overview, an analysis that says which
-differences are real, a detail table, and a page that explains the numbers.
-
-![The four pages of one report](docs/pages.png)
+There is no template. A report has one page unless its readers need more, and each chart takes the form that
+suits its question: a ranking, the parts of a whole, two numbers together, a spread, a trend. Files can be as
+they come, with currency signs, percent signs and stray cells.
 
 ### A new page on the model you have
 

@@ -636,6 +636,18 @@ impl Project {
     }
 
     /// Things that are broken: references to what does not exist, and paths Power BI cannot open.
+    /// Languages the model names and files it has, which have to agree or Power BI does not open it.
+    pub fn languages(&self) -> Vec<String> {
+        let Some(m) = &self.model else { return vec![] };
+        let def = m.dir.join("definition");
+        let text = crate::tmdl::text_of(&def.join("model.tmdl")).unwrap_or_default();
+        let named: Vec<String> = text.lines().filter_map(|l| l.trim().strip_prefix("ref cultureInfo ").map(|c| c.trim_matches('\'').to_string())).collect();
+        let files: Vec<String> = std::fs::read_dir(def.join("cultures")).into_iter().flatten().flatten().filter_map(|e| e.file_name().to_string_lossy().strip_suffix(".tmdl").map(String::from)).collect();
+        let mut out: Vec<String> = named.iter().filter(|n| !files.iter().any(|f| eq(f, n))).map(|n| format!("the model uses the language {n}, but cultures/{n}.tmdl is missing")).collect();
+        out.extend(files.iter().filter(|f| !named.iter().any(|n| eq(f, n))).map(|f| format!("cultures/{f}.tmdl is left over from another model. Power BI may refuse to open the project; delete the file")));
+        out
+    }
+
     pub fn broken(&self) -> Vec<String> {
         let mut out = vec![];
         if let Some(m) = &self.model {

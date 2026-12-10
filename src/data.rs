@@ -64,16 +64,29 @@ pub struct Column {
     pub made: Option<String>,
     /// For a number sorted into ranges: the column of that number, and where each range begins.
     pub of: Option<(usize, Vec<f64>)>,
+    /// The currency sign in front of its values or in its name.
+    pub money: &'static str,
+    /// Whether 46 means 46%.
+    pub percent: bool,
+    /// Numbers written with signs or among other things: Power Query has to clean them.
+    pub messy: bool,
 }
 
 impl Column {
     /// The name as a reader would write it: "Internship_Experience" is "Internship experience".
     pub fn label(&self) -> String {
+        if let Some(n) = self.name.strip_suffix(" (main)") {
+            return cap(&plain(n));
+        }
         if self.name.contains('_') {
             cap(&plain(&self.name))
         } else {
             self.name.clone()
         }
+    }
+    /// Whether it comes from the file, whole or in part, rather than being worked out.
+    pub fn real(&self) -> bool {
+        self.made.is_none() || self.name.ends_with(" (main)")
     }
     pub fn groups(&self) -> bool {
         self.levels.len() >= 2 && !matches!(self.role, Role::Id | Role::Text | Role::Time)
@@ -156,7 +169,20 @@ impl Table {
                 c.push(it.next().map(|s| s.trim().to_string()).unwrap_or_default());
             }
         }
-        let cols: Vec<Column> = head.into_iter().zip(cells).map(|(h, c)| infer(h, c)).collect();
+        let mut cols: Vec<Column> = vec![];
+        let mut more: Vec<Column> = vec![];
+        for (h, c) in head.into_iter().zip(cells) {
+            // "Electronics|Cables|USB" is a path. Its first part is the group people mean.
+            if c.iter().filter(|s| s.contains('|')).count() * 10 > c.len() * 8 {
+                let mut x = infer(format!("{} (main)", h.trim()), c.iter().map(|s| s.split('|').next().unwrap_or("").trim().to_string()).collect());
+                if (2..=60).contains(&x.levels.len()) {
+                    x.made = Some(format!("let v = Record.Field(_, {}) in if v = null then null else Text.Trim(Text.BeforeDelimiter(v, \"|\"))", crate::live::dq(&h)));
+                    more.push(x);
+                }
+            }
+            cols.push(infer(h, c));
+        }
+        cols.extend(more);
         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Data");
         let (one, many) = noun(&cols);
         Ok(Table { name: title_case(stem), path: path.to_path_buf(), sheet, delimiter, utf8, rows: n, cols, one, many, repeats, names: HashMap::new() })
@@ -168,6 +194,11 @@ impl Table {
             let all: Vec<_> = self.cols.iter().map(|c| c.name.as_str()).collect();
             anyhow!("there is no column \"{}\"; the columns are: {}", name.trim(), all.join(", "))
         })
+    }
+
+    /// The column of ranges made from a number.
+    pub fn ranges(&self, col: usize) -> Option<usize> {
+        self.cols.iter().position(|c| c.of.as_ref().is_some_and(|o| o.0 == col))
     }
 
     pub fn level(&self, col: usize, value: &str) -> Result<usize> {
@@ -228,7 +259,11 @@ impl Table {
         }
         for c in &self.cols {
             if !c.odd.is_empty() {
-                out.push(("serious", format!("\"{}\" holds numbers, but also: {}. Until that is cleaned, it cannot be added up.", c.name, c.odd.join(", "))));
+                out.push(("serious", format!("\"{}\" holds numbers, but also: {}. {}", c.name, c.odd.join(", "), if c.messy { "Reports built here count those as empty." } else { "Until that is cleaned, it cannot be added up." })));
+            }
+            if c.role == Role::Id && c.distinct + c.missing < self.rows {
+                let again = self.rows - c.distinct - c.missing;
+                out.push(("serious", format!("\"{}\" names each row, but {} an identifier used before. If each should be counted once, remove the copies first.", c.name, some(again, "row") + if again == 1 { " repeats" } else { " repeat" })));
             }
             if c.distinct <= 1 && self.rows > 1 {
                 out.push(("minor", format!("\"{}\" has the same value in every row, so it tells nothing.", c.name)));
@@ -340,14 +375,43 @@ fn read_sheet(path: &Path, want: Option<&str>) -> Result<Raw> {
     Ok((head, rows, Some(name), ',', true))
 }
 
+/// A number as people type it: "\u{20b9}1,099", "64%", "Rs. 300".
+fn amount(s: &str) -> Option<f64> {
+    let s = s.trim().trim_start_matches("Rs.").trim_start_matches("Rs").trim_start_matches(['\u{20b9}', '$', '\u{20ac}', '\u{a3}']).trim_end_matches(['%', '\u{20ac}']).trim();
+    number(s)
+}
+
 fn infer(source: String, cells: Vec<String>) -> Column {
+    let empty = |s: &str| matches!(s.to_ascii_lowercase().as_str(), "" | "na" | "n/a" | "null" | "nan" | "-");
+    let full: Vec<&String> = cells.iter().filter(|s| !empty(s)).collect();
+    let good = full.iter().filter(|s| amount(s).is_some()).count();
+    let signs = full.iter().any(|s| number(s).is_none());
+    // A column is a number if all but a stray cell or two are.
+    if good > 0 && signs && (full.len() - good) * 40 <= full.len() {
+        let mut odd: Vec<String> = full.iter().filter(|s| amount(s).is_none()).map(|s| s.to_string()).collect();
+        odd.sort();
+        odd.dedup();
+        odd.truncate(5);
+        let money = ["\u{20b9}", "$", "\u{20ac}", "\u{a3}"].into_iter().find(|m| full[0].contains(m)).unwrap_or(if full[0].starts_with("Rs") { "\u{20b9}" } else { "" });
+        let percent = full.iter().filter(|s| s.ends_with('%')).count() * 2 > full.len();
+        let mut c = read(source, cells.iter().map(|s| amount(s).map(|v| v.to_string()).unwrap_or_default()).collect());
+        (c.odd, c.percent, c.messy) = (odd, percent, true);
+        if !money.is_empty() {
+            c.money = money;
+        }
+        return c;
+    }
+    read(source, cells)
+}
+
+fn read(source: String, cells: Vec<String>) -> Column {
     let name = source.trim().to_string();
     let low = name.to_lowercase();
     let n = cells.len();
     let gone = |s: &str| matches!(s.to_ascii_lowercase().as_str(), "" | "na" | "n/a" | "null" | "nan" | "-");
     let present: Vec<&String> = cells.iter().filter(|s| !gone(s)).collect();
     let missing = n - present.len();
-    let mut col = Column { name, source, kind: Kind::Text, role: Role::Text, num: vec![], codes: vec![], levels: vec![], counts: vec![], missing, distinct: 0, yes: None, dmy: false, odd: vec![], last_month: 0, made: None, of: None };
+    let mut col = Column { name, source, kind: Kind::Text, role: Role::Text, num: vec![], codes: vec![], levels: vec![], counts: vec![], missing, distinct: 0, yes: None, dmy: false, odd: vec![], last_month: 0, made: None, of: None, money: "", percent: false, messy: false };
     if present.is_empty() {
         return col;
     }
@@ -360,6 +424,9 @@ fn infer(source: String, cells: Vec<String>) -> Column {
     // Numbers, then dates, then text.
     if present.iter().all(|s| number(s).is_some()) {
         col.num = cells.iter().map(|s| if gone(s) { f64::NAN } else { number(s).unwrap_or(f64::NAN) }).collect();
+        col.money = crate::live::currency(&col.name);
+        let (lo, hi) = col.num.iter().filter(|v| !v.is_nan()).fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+        col.percent = ["percent", "pct", "%"].iter().any(|w| low.contains(w)) && lo >= -100.0 && hi <= 100.0 && hi > 1.0;
         let whole = col.num.iter().filter(|v| !v.is_nan()).all(|v| v.fract() == 0.0) && !present.iter().any(|s| s.contains('.'));
         col.kind = if whole { Kind::Int } else { Kind::Float };
     } else if let Some(dmy) = day_first(&present) {
@@ -580,6 +647,20 @@ mod tests {
         for want in ["1 row repeats", "n.a.?", "\"North\" and \"north\"", "99999", "same value in every row"] {
             assert!(a.contains(want), "{want} is missing from:\n{a}");
         }
+    }
+
+    #[test]
+    fn numbers_are_read_as_people_type_them() {
+        let col = |n: &str, v: &[&str]| infer(n.into(), v.iter().cycle().take(120).map(|s| s.to_string()).collect());
+        let p = col("price", &["\u{20b9}1,099", "\u{20b9}399.50"]);
+        assert!(p.num[0] == 1099.0 && p.num[1] == 399.5 && p.money == "\u{20b9}" && p.messy);
+        let d = col("discount_percentage", &["64%", "5%"]);
+        assert!(d.num[0] == 64.0 && d.percent && d.role == Role::Score);
+        let mut r: Vec<String> = (0..200).map(|i| format!("{:.1}", 3.0 + (i % 20) as f64 / 10.0)).collect();
+        r[7] = "|".into();
+        let r = infer("rating".into(), r);
+        assert!(r.num[7].is_nan() && r.odd == ["|"] && r.role == Role::Score);
+        assert_eq!(col("Day", &["2024-01-05", "2024-02-06"]).role, Role::Time);
     }
 
     #[test]

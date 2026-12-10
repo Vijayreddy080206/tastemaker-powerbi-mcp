@@ -1,7 +1,7 @@
 //! Layouts for working reports: neutral, quiet, and several pages long.
 //!
-//! Every report has the same four rooms: an overview that answers the question, an analysis that shows
-//! what is related to it and what is not, a detail table, and a page that explains the numbers.
+//! A report has the pages its readers need: often one. Others are named after the questions they answer. An
+//! analysis, a detail table and a page that explains the numbers can be added.
 use super::*;
 use crate::data::{long_date, plain, Column};
 use crate::insight::difference;
@@ -41,11 +41,67 @@ pub fn surface(p: &mut Painter, id: &str, r: R, rule: bool) -> R {
 
 /// A panel: what it shows, in what terms, and the chart.
 fn panel(p: &mut Painter, id: &str, r: R, x: &Panel, size: f64) -> Result<()> {
-    let (d, k) = (p.d, &p.d.base);
+    let (t, d, k) = (p.t, p.d, &p.d.base);
     let mut a = surface(p, id, r, true);
-    p.flow(&format!("{id}-title"), &mut a, &x.title, &Type::new(&d.display, 12.0, &k.ink).heavy(&d.display), 2, 10.5, 1.0)?;
-    p.flow(&format!("{id}-note"), &mut a, &note(p.t, x)?, &Type::new(&d.text, 9.5, &k.soft), 1, 8.5, 8.0)?;
-    p.chart(id, a, &x.chart, k, size, &x.title)
+    let mut x = x.clone();
+    let (what, group) = describe(t, &x.chart)?;
+    let plain_words = format!("{what} by {group}");
+    x.title = x.title.or(&plain_words);
+    let (ty, th) = p.fit(&x.title, &Type::new(&d.display, 12.0, &k.ink).heavy(&d.display), a.w, 2, 10.5)?;
+    let by = t.find(&x.chart.by)?;
+    let col = &t.cols[by];
+    let mut under = x.note.or("");
+    if ["bars", "deviation"].contains(&x.chart.kind.as_str()) && !col.ordered() {
+        // As many bars as fit. A chart people have to scroll is not an overview.
+        let n = x.chart.metrics.len().max(1) as f64;
+        let room = a.h - th - 30.0 - if n > 1.0 { 26.0 } else { 0.0 };
+        let fits = (room / if n > 1.0 { n * 17.0 + 10.0 } else { 25.5 }).floor().max(3.0) as usize;
+        let m = Metric::parse(t, &x.chart.value)?;
+        let enough = if thin(t, by, &m, &x.chart) { col.counts.iter().filter(|c| **c >= FEW).count() } else { col.levels.len() };
+        let asked = x.chart.top.unwrap_or(col.levels.len());
+        let show = asked.min(fits).min(enough.max(1));
+        if show < col.levels.len() {
+            x.chart.top = Some(show);
+            if !under.is_empty() && show != asked {
+                let was = under.source().to_string();
+                let old = format!("top {asked}");
+                under = Live::Plain(if was.to_lowercase().contains(&old) { was.replace(&old, &format!("top {show}")).replace(&format!("Top {asked}"), &format!("Top {show}")) } else { format!("{was}, top {show} of {}", col.levels.len()) });
+            }
+        }
+    }
+    if under.is_empty() {
+        under = note(t, &x)?;
+    }
+    let (ny, nh) = p.fit(&under, &Type::new(&d.text, 9.5, &k.soft), a.w, 1, 8.5)?;
+    let alt = Live::from(
+        format!(
+            "{} of {plain_words}",
+            match x.chart.kind.as_str() {
+                "table" => "Table",
+                "line" | "area" => "Line chart",
+                "scatter" => "Scatter chart",
+                "treemap" => "Treemap",
+                "donut" => "Donut chart",
+                "matrix" => "Heat table",
+                _ => "Bar chart",
+            }
+        )
+        .replace('{', "("),
+    );
+    if ["dots", "strip", "duel"].contains(&x.chart.kind.as_str()) {
+        // Drawings are pictures, and pictures have no title of their own.
+        p.flow(&format!("{id}-title"), &mut a, &x.title, &ty, 2, 10.5, 1.0)?;
+        p.flow(&format!("{id}-note"), &mut a, &under, &ny, 1, 8.5, 8.0)?;
+        return p.chart(id, a, &x.chart, k, size, &alt);
+    }
+    // Title and note belong to the chart: they move with it, and stay in focus mode.
+    let line = |words: Value, y: &Type| one(json!({"show": yes(true), "text": words, "fontFamily": typeface(&y.family), "fontSize": num(y.size), "fontColor": pbir::paint(&y.color), "bold": yes(y.bold), "titleWrap": yes(true), "alignment": text("left")}));
+    let (title, sub) = (p.phrase(&format!("{id}-title"), &x.title)?, p.phrase(&format!("{id}-note"), &under)?);
+    p.frame = Some(json!({"title": line(title, &ty), "subTitle": line(sub, &ny)}));
+    p.head = th + nh + 2.0;
+    let done = p.chart(id, a, &x.chart, k, size, &alt);
+    (p.frame, p.head) = (None, 0.0);
+    done
 }
 
 /// The height a panel needs to show every row of its table.
@@ -109,7 +165,7 @@ fn figures(p: &mut Painter, r: R, briefs: &[Brief], upright: bool) -> Result<()>
             let h2 = if b.note.is_empty() { 0.0 } else { h2 };
             let mut right = c.right(w);
             right.top(((c.h - tall(1, y.size)) / 2.0).max(1.0));
-            p.say(&format!("fact-{}-figure", i + 1), right, &b.figure, &y.right())?;
+            p.say(&format!("fact-{}-figure", i + 1), right, &b.figure.or("\u{2013}"), &y.right())?;
             c.top(((c.h - h1 - h2) / 2.0).max(2.0));
             let r = c.top(h1);
             p.say(&format!("fact-{}", i + 1), r, &b.text, &name)?;
@@ -135,7 +191,7 @@ fn figures(p: &mut Painter, r: R, briefs: &[Brief], upright: bool) -> Result<()>
             }
         }
         p.flow(&format!("fact-{}", i + 1), &mut c, &b.text, &Type::new(&d.text, 10.0, &k.soft), 1, 8.5, 0.0)?;
-        p.flow(&format!("fact-{}-figure", i + 1), &mut c, &b.figure, &Type::new(&d.figures, 22.0, &k.ink).heavy(&d.figures), 1, 13.0, 0.0)?;
+        p.flow(&format!("fact-{}-figure", i + 1), &mut c, &b.figure.or("\u{2013}"), &Type::new(&d.figures, 22.0, &k.ink).heavy(&d.figures), 1, 13.0, 0.0)?;
         p.flow(&format!("fact-{}-note", i + 1), &mut c, &b.note, &Type::new(&d.text, 9.5, &k.soft), 2, 8.0, 0.0)?;
     }
     Ok(())
@@ -144,6 +200,9 @@ fn figures(p: &mut Painter, r: R, briefs: &[Brief], upright: bool) -> Result<()>
 /// Title, takeaway, filters and tabs: the same on every page. Returns the space left for content.
 fn header(p: &mut Painter, rooms: &Rooms, at: usize, filters: bool) -> Result<R> {
     let d = p.d;
+    // One page needs no tabs.
+    let none = vec![];
+    let rooms = if rooms.len() < 2 { &none } else { rooms };
     let (a, mut bar) = masthead(p, rooms, at, if filters { p.s.filters.len().min(3) } else { 0 })?;
     if filters {
         p.slicers(&mut bar, &d.field, 154.0, 3)?;
@@ -153,7 +212,7 @@ fn header(p: &mut Painter, rooms: &Rooms, at: usize, filters: bool) -> Result<R>
 
 /// The same without the filters. Returns the space for content, and the space for that many filters.
 pub fn masthead(p: &mut Painter, rooms: &Rooms, at: usize, filters: usize) -> Result<(R, R)> {
-    let (s, d, k) = (p.s, p.d, &p.d.base);
+    let (s, d) = (p.s, p.d);
     let surface = &d.field;
     let mut a = R::new(0.0, 0.0, d.width, d.height).inset(36.0, 0.0);
     a.top(22.0);
@@ -163,11 +222,26 @@ pub fn masthead(p: &mut Painter, rooms: &Rooms, at: usize, filters: usize) -> Re
         head.right(24.0);
     }
     p.flow("title", &mut head, &s.kicker, &Type::new(&d.display, 19.0, &surface.ink).heavy(&d.display), 1, 14.0, 1.0)?;
-    let (y, _) = p.fit(&s.headline, &Type::new(&d.text, 11.5, &surface.soft), head.w, 1, 9.5)?;
-    p.say("standfirst", head, &s.headline, &y)?;
+    let says = p.says.take().unwrap_or_else(|| s.headline.clone()).or(&if p.t.many.is_empty() { String::new() } else { format!("{{count}} {}", p.t.many) });
+    let (y, _) = p.fit(&says, &Type::new(&d.text, 11.5, &surface.soft), head.w, 1, 9.5)?;
+    p.say(&if at == 0 { "standfirst".to_string() } else { format!("standfirst-{}", at + 1) }, head, &says, &y)?;
 
     a.top(10.0);
     let mut tabs = a.top(if rooms.is_empty() { 0.0 } else { 26.0 });
+    tabs_in(p, &mut tabs, rooms, at)?;
+    let r = a.top(1.0);
+    p.fill("rule-tabs", r, &surface.line);
+    a.top(if d.cards() { 16.0 } else { 18.0 });
+    a.bottom(14.0);
+    p.foot(&mut a, surface)?;
+    a.bottom(if d.cards() { 12.0 } else { 14.0 });
+    p.from = a.y;
+    Ok((a, bar))
+}
+
+fn tabs_in(p: &mut Painter, tabs: &mut R, rooms: &Rooms, at: usize) -> Result<()> {
+    let (d, k) = (p.d, &p.d.base);
+    let surface = &d.field;
     for (i, (id, name)) in rooms.iter().enumerate() {
         let here = i == at;
         let y = Type::new(&d.text, 10.5, if here { &surface.ink } else { &surface.soft });
@@ -184,14 +258,7 @@ pub fn masthead(p: &mut Painter, rooms: &Rooms, at: usize, filters: usize) -> Re
             p.link_last(id, name);
         }
     }
-    let r = a.top(1.0);
-    p.fill("rule-tabs", r, &surface.line);
-    a.top(if d.cards() { 16.0 } else { 18.0 });
-    a.bottom(14.0);
-    p.foot(&mut a, surface)?;
-    a.bottom(if d.cards() { 12.0 } else { 14.0 });
-    p.from = a.y;
-    Ok((a, bar))
+    Ok(())
 }
 
 /// Showpieces drawn as plain charts: the same comparison, without the performance.
@@ -216,7 +283,7 @@ fn plainly(t: &Table, mut x: Panel) -> Panel {
 fn overview(p: &mut Painter, rooms: &Rooms) -> Result<()> {
     let (s, d) = (p.s, p.d);
     let rail = d.archetype == "analyst";
-    let mut a = header(p, rooms, 0, !rail)?;
+    let mut a = if d.archetype == "sidebar" { R::new(0.0, 0.0, d.width, d.height) } else { header(p, rooms, 0, !rail)? };
     let g = gaps(d).between;
     let support: Vec<Panel> = s.support.iter().take(3).map(|x| plainly(p.t, x.clone())).collect();
     let support = &support[..];
@@ -225,7 +292,14 @@ fn overview(p: &mut Painter, rooms: &Rooms) -> Result<()> {
     if lead.title.is_empty() || lead.title.source() == s.headline.source() {
         // The finding stands at the top of the page. Here it would only be said twice.
         let (what, by) = describe(p.t, &lead.chart)?;
-        lead.title = format!("{what} by {by}").into();
+        let col = p.t.find(&lead.chart.by)?;
+        lead.title = match s.lead.chart.highlight.as_deref() {
+            Some(h) if p.t.level(col, h).is_ok() => format!("{what}: {h} stands out"),
+            Some(h) if h.starts_with(['<', '>']) => format!("{what}: the change comes at {}", h.trim_start_matches(['<', '>', '='])),
+            _ if lead.chart.metrics.len() > 1 => format!("{what} differ by {by}"),
+            _ => format!("{what} by {by}"),
+        }
+        .into();
         if lead.note.is_empty() {
             lead.note = format!("{{count}} {}", p.t.many).into();
         }
@@ -238,6 +312,83 @@ fn overview(p: &mut Painter, rooms: &Rooms) -> Result<()> {
     });
     let strip = if d.cards() { 116.0 } else { 88.0 };
     match d.archetype.as_str() {
+        // A tall main chart, with figures as tiles and smaller charts fitted around it.
+        "mosaic" => {
+            let mut left = a.side(a.w * 0.56, d.flip);
+            a.side(g, d.flip);
+            let r = a.top(if d.cards() { 204.0 } else { 176.0 });
+            tiles(p, "fact", r, &briefs[..briefs.len().min(4)], 2, &d.base, true)?;
+            a.top(g.min(24.0));
+            if support.len() > 2 {
+                let low = left.bottom(left.h * 0.33);
+                left.bottom(g.min(24.0));
+                panel(p, "support-3", low, &support[2], 10.0)?;
+            }
+            panel(p, "lead", left, &lead, 10.5)?;
+            let two = &support[..support.len().min(2)];
+            for (i, (x, r)) in two.iter().zip(a.rows(two.len().max(1), g.min(24.0))).enumerate() {
+                panel(p, &format!("support-{}", i + 1), r, x, 10.0)?;
+            }
+            Ok(())
+        }
+        // Three columns, each headed by a figure and read from top to bottom.
+        "columns" => {
+            let cols = a.cols(3, g);
+            let mut stacks: Vec<Vec<(String, Panel)>> = vec![vec![("lead".into(), lead)], vec![], vec![]];
+            for (i, x) in support.iter().enumerate() {
+                stacks[[1, 2, 1][i]].push((format!("support-{}", i + 1), x.clone()));
+            }
+            if support.len() < 3 {
+                stacks[2].extend(small.map(|t| ("table".to_string(), t)));
+            }
+            for (i, (mut c, stack)) in cols.into_iter().zip(stacks).enumerate() {
+                if let Some(b) = briefs.get(i) {
+                    let r = c.top(if d.cards() { 104.0 } else { 88.0 });
+                    tiles(p, &format!("fact-{}", i + 1), r, std::slice::from_ref(b), 1, &d.base, true)?;
+                    c.top(g.min(20.0));
+                }
+                for ((id, x), r) in stack.iter().zip(c.rows(stack.len().max(1), g.min(24.0))) {
+                    panel(p, id, r, x, 10.0)?;
+                }
+            }
+            Ok(())
+        }
+        // The message and the figures on a quiet field of colour, the evidence beside it.
+        "sidebar" => {
+            let band = a.side(312.0, d.flip);
+            let tint = mix("#FFFFFF", &pale("#FFFFFF", &d.base.accent, 0.5), 0.3);
+            p.fill("field", band, &tint);
+            let tone = Skin { soft: reach(&d.base.soft, &tint, 5.0), line: mix(&tint, &d.base.accent, 0.3), bg: tint, ..d.base.clone() };
+            let mut b = band.inset(26.0, 30.0);
+            // Measured for a narrower column than it gets, so a word that turns out wider never costs a line.
+            let head = s.headline.or(&format!("{{count}} {}", p.t.many));
+            let (y, h) = p.fit(&s.kicker, &Type::new(&d.display, 20.0, &tone.ink).heavy(&d.display), b.w - 34.0, 3, 14.0)?;
+            let r = b.top(h + 12.0);
+            p.say("fact-title", r, &s.kicker, &y)?;
+            let (y, h) = p.fit(&head, &Type::new(&d.text, 12.0, &tone.soft), b.w - 34.0, 7, 10.0)?;
+            let r = b.top(h + 14.0);
+            p.say("standfirst", r, &head, &y)?;
+            b.top(14.0);
+            b.h = b.h.min(briefs.len() as f64 * 98.0);
+            tiles(p, "fact", b, briefs, 1, &tone, false)?;
+            let mut a = a.inset(30.0, 0.0);
+            a.top(20.0);
+            let mut top = a.top(50.0);
+            p.slicers(&mut top, &d.field, 154.0, 3)?;
+            if rooms.len() > 1 {
+                top.top(18.0);
+                tabs_in(p, &mut top, rooms, 0)?;
+            }
+            a.top(14.0);
+            a.bottom(14.0);
+            p.foot(&mut a, &d.field)?;
+            a.bottom(12.0);
+            p.from = a.y;
+            let low = a.bottom(a.h * 0.45);
+            a.bottom(g.min(24.0));
+            panel(p, "lead", a, &lead, 10.5)?;
+            row(p, low, support, 1, g)
+        }
         // Filters and figures in a rail, for people who slice all day.
         "analyst" => {
             let mut side = a.side(226.0, d.flip);
@@ -311,6 +462,72 @@ fn overview(p: &mut Painter, rooms: &Rooms) -> Result<()> {
     }
 }
 
+/// Figures as tiles: name, number, and something to judge it by.
+fn tiles(p: &mut Painter, id: &str, r: R, briefs: &[Brief], across: usize, k: &Skin, card: bool) -> Result<()> {
+    let d = p.d;
+    let a = if card { surface(p, id, r, false) } else { r };
+    let down = briefs.len().div_ceil(across).max(1);
+    for (i, (b, c)) in briefs.iter().zip(a.rows(down, 10.0).into_iter().flat_map(|r| r.cols(across, 22.0))).enumerate() {
+        let mut c = c;
+        if i >= across {
+            p.fill(&format!("rule-{id}-{i}"), R::new(c.x, c.y - 5.0, c.w, 1.0), &k.line);
+        }
+        p.flow(&format!("{id}-{}", i + 1), &mut c, &b.text, &Type::new(&d.text, 10.0, &k.soft), 1, 8.5, 0.0)?;
+        p.flow(&format!("{id}-{}-figure", i + 1), &mut c, &b.figure.or("\u{2013}"), &Type::new(&d.figures, 20.0, &k.ink).heavy(&d.figures), 1, 12.0, 0.0)?;
+        if c.h >= 18.0 {
+            let most = if c.h > 34.0 { 2 } else { 1 };
+            p.flow(&format!("{id}-{}-note", i + 1), &mut c, &b.note.or(""), &Type::new(&d.text, 9.0, &k.soft), most, 8.0, 0.0)?;
+        }
+    }
+    Ok(())
+}
+
+/// A further page: its own question, its own charts, and a shape that follows how many there are.
+fn sheet(p: &mut Painter, rooms: &Rooms, at: usize, g: &crate::story::Sheet) -> Result<()> {
+    p.says = Some(g.headline.clone()).filter(|h| !h.is_empty());
+    let mut a = header(p, rooms, at, true)?;
+    let (gap, under) = (gaps(p.d).between, gaps(p.d).between.min(24.0));
+    if !g.briefs.is_empty() {
+        let briefs = &g.briefs[..g.briefs.len().min(5)];
+        let r = a.top(if p.d.cards() { 108.0 } else { 78.0 });
+        tiles(p, &format!("page-{}-fact", at + 1), r, briefs, briefs.len(), &p.d.base.clone(), true)?;
+        a.top(under);
+    }
+    let n = g.charts.len();
+    // Pages next to each other are not laid out alike.
+    let places: Vec<R> = match (n, at % 2) {
+        (1, _) => vec![a],
+        (2, 1) => a.cols(2, gap),
+        (2, _) => a.rows(2, under),
+        (3, 1) => {
+            let first = a.side(a.w * 0.56, false);
+            a.side(gap, false);
+            std::iter::once(first).chain(a.rows(2, under)).collect()
+        }
+        (_, 1) => {
+            let first = a.top(a.h * 0.5);
+            a.top(under);
+            std::iter::once(first).chain(a.cols(n - 1, gap)).collect()
+        }
+        (3, _) => {
+            let first = a.top(a.h * 0.54);
+            a.top(under);
+            std::iter::once(first).chain(a.cols(2, gap)).collect()
+        }
+        _ => {
+            let low = a.bottom(a.h * 0.48);
+            a.bottom(under);
+            let mut v = a.cols(2, gap);
+            v.extend(low.cols(n - 2, gap));
+            v
+        }
+    };
+    for (i, (x, r)) in g.charts.iter().zip(places).enumerate() {
+        panel(p, &format!("page-{}-chart-{}", at + 1, i + 1), r, x, if i == 0 { 10.5 } else { 10.0 })?;
+    }
+    Ok(())
+}
+
 /// Panels side by side.
 fn row(p: &mut Painter, a: R, panels: &[Panel], from: usize, g: f64) -> Result<()> {
     for (i, (x, r)) in panels.iter().zip(a.cols(panels.len().max(1), g)).enumerate() {
@@ -331,7 +548,7 @@ fn drivers(t: &Table, m: &Metric, skip: Option<usize>) -> Vec<Driver> {
         let from = c.of.as_ref().map_or(i, |o| o.0);
         // More units bring more revenue, and nobody needs a chart to know it.
         let obvious = t.cols[from].role == Role::Amount && !matches!(m, Metric::Rate(..));
-        let ok = c.groups() && (2..=14).contains(&c.levels.len()) && Some(from) != skip && (c.made.is_none() || c.of.is_some()) && !obvious;
+        let ok = c.groups() && (2..=14).contains(&c.levels.len()) && Some(from) != skip && (c.real() || c.of.is_some()) && !obvious;
         if ok && !seen.iter().any(|&j| t.cols[j].levels.len() == c.levels.len() && one_to_one(&t.cols[j], c)) {
             seen.push(i);
         }
@@ -400,7 +617,7 @@ fn detail(p: &mut Painter, rooms: &Rooms, at: usize, table: &Panel) -> Result<()
     let mut all = vec![with(main, table.title.clone(), table.note.clone())];
     let time = (0..t.cols.len()).find(|&i| t.cols[i].role == Role::Time && i != main);
     all.extend(time.map(|i| with(i, "By month".into(), "Latest month first".into())));
-    let mut rest: Vec<usize> = (0..t.cols.len()).filter(|&i| i != main && matches!(t.cols[i].role, Role::Dim | Role::Geo | Role::Ordinal) && t.cols[i].groups() && t.cols[i].levels.len() <= 60 && t.cols[i].made.is_none() && !one_to_one(&t.cols[i], &t.cols[main])).collect();
+    let mut rest: Vec<usize> = (0..t.cols.len()).filter(|&i| i != main && matches!(t.cols[i].role, Role::Dim | Role::Geo | Role::Ordinal) && t.cols[i].groups() && t.cols[i].levels.len() <= 60 && t.cols[i].real() && !one_to_one(&t.cols[i], &t.cols[main])).collect();
     rest.sort_by_key(|&i| t.cols[i].role == Role::Ordinal);
     all.extend(rest.into_iter().map(|i| with(i, format!("By {}", plain(&t.cols[i].name)).into(), Live::default())));
     let mut n = 0;
@@ -497,16 +714,22 @@ pub fn paint(p: &mut Painter) -> Result<Rooms> {
         _ => None,
     };
     let groups = main.as_ref().map(|m| drivers(t, m, own)).unwrap_or_default();
-    let mut rooms: Rooms = vec![(PAGE.into(), "Overview".into())];
+    let want = |x: &str| s.extras.iter().any(|e| e == x);
+    let mut rooms: Rooms = vec![(PAGE.into(), if s.page.trim().is_empty() { "Summary".into() } else { s.page.trim().into() })];
     let mut add = |name: &str| {
         rooms.push((format!("page{}", rooms.len() + 1), name.into()));
         rooms.len() - 1
     };
-    let at_analysis = (groups.len() >= 3).then(|| add("Analysis"));
-    let at_detail = s.table.is_some().then(|| add("Detail"));
-    let at_about = add("About");
+    let sheets: Vec<usize> = s.pages.iter().map(|g| add(g.name.trim())).collect();
+    let at_analysis = (want("analysis") && groups.len() >= 3).then(|| add("Analysis"));
+    let at_detail = (want("detail") && s.table.is_some()).then(|| add("Detail"));
+    let at_about = want("about").then(|| add("About"));
 
     overview(p, &rooms)?;
+    for (i, g) in sheets.into_iter().zip(&s.pages) {
+        p.turn(&rooms[i].0);
+        sheet(p, &rooms, i, g)?;
+    }
     if let (Some(i), Some(m)) = (at_analysis, &main) {
         p.turn(&rooms[i].0);
         analysis(p, &rooms, i, m, &groups)?;
@@ -515,7 +738,12 @@ pub fn paint(p: &mut Painter) -> Result<Rooms> {
         p.turn(&rooms[i].0);
         detail(p, &rooms, i, x)?;
     }
-    p.turn(&rooms[at_about].0);
-    about(p, &rooms, at_about)?;
+    if let Some(i) = at_about {
+        p.turn(&rooms[i].0);
+        about(p, &rooms, i)?;
+    }
+    if rooms.len() == 1 && s.page.trim().is_empty() {
+        rooms[0].1 = p.words.of(&s.kicker)?;
+    }
     Ok(rooms)
 }

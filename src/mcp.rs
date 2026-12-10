@@ -22,7 +22,7 @@ A NEW REPORT from a CSV or Excel file:
 4. build_report with the chosen id.
 5. photograph_report, and look hard at the pictures. Fix and build again until you would sign it.
 The first time, ask where their earlier reports are and call remember_reports, so new ones look different. If they have a brand colour, pass it as accent.
-Designs are professional by default: neutral, one muted colour, several pages. Pass bold = true only if someone asks for a striking single page, for a talk or a post.
+Designs are professional by default: neutral, with one muted colour. Pass bold = true only if someone asks for a striking single page, for a talk or a post.
 
 AN EXISTING REPORT: use the project (.pbip) it is saved in. project_overview first. To make it look professional without rebuilding it, use restyle_report. To add a page on its model, use add_page with figures and charts: it does the layout. Every change to files can be taken back with undo_change. If the report is open, call desktop_reload after changing files.
 
@@ -37,7 +37,19 @@ WRITING THE STORY, in the tone of a good analyst writing to a manager:
 - Figures (briefs) need a name (text), the number (figure) and something to judge it by (note).
 - Never build a sentence on anything listed as not a finding, except to say that it makes no difference. Say what the data shows, not why.
 
-CHARTS: bars, columns (groups with an order, or the months of a date), line (needs a date), stack (parts of a whole; needs split), matrix (two groupings as a heat table; needs split), multiples (needs split), table. Several metrics in one bar chart: list them in metrics. highlight is the one group that matters: its name, \"max\", or a side such as \">=8\"; leave it out when nothing stands out. Numbers with many values can be grouped by the range columns study_data lists, such as \"Age range\".";
+PAGES: a report is one page unless the readers need more. Never add pages out of habit. If they do, put them into pages, each named after its subject (\"Prices\", \"Discounts\") with its own headline and one to five charts. extras adds ready-made pages (analysis, detail, about) only when the person asks for them.
+
+CHARTS: choose by the question, and never draw everything as bars.
+- Who is ahead? bars (up to what fits; the tool cuts the list)
+- What is it made of? treemap, or donut with up to 5 parts
+- Do two numbers go together? scatter, metrics [x, y], by the thing each dot stands for
+- How is a number spread? histogram, by a number column
+- Who is above or below average? deviation
+- How close are the groups? strip
+- How did it change? line, area, or columns by a date; combo for two measures, metrics [columns, line]
+- Two groupings at once? matrix (split), stack (split), multiples (split)
+- Exact figures? table
+If several bar charts arrive, the tool redraws some of them in a better form; varied = false stops that. highlight is the one group that matters: its name, \"max\", or a side such as \">=8\". Do not headline a group with fewer than 5 rows. Numbers with many values can be grouped by the range columns study_data lists.";
 
 fn s(about: &str) -> Value {
     json!({"type": "string", "description": about})
@@ -56,9 +68,15 @@ fn object(props: Value, need: &[&str], about: &str) -> Value {
 }
 
 fn story() -> Value {
-    let sentence = |about: &str| object(json!({"text": s("The sentence, with placeholders"), "when": list(s("A condition such as {rate:Churned=Yes where Plan=Basic} > 0.2"), "What must be true for the sentence to hold"), "else": s("The sentence to show otherwise")}), &["text"], about);
+    let sentence = |about: &str| {
+        object(
+            json!({"text": s("Placeholders: {metric where Column=Value and Column>=5|format}. Formats: # whole number, 1 or 2 decimals, $ and $2 money, % and %1 for rate and share, k thousands, ten (four in ten). No arithmetic inside"), "when": list(s("Two sides and one of < <= > >= = <>, as in {rate:Churned=Yes where Plan=Basic} > 0.2. Each side is one placeholder or one number; no arithmetic"), "What must be true for the sentence to hold"), "else": s("The sentence to show otherwise")}),
+            &["text"],
+            about,
+        )
+    };
     let chart = object(
-        json!({"kind": {"type": "string", "enum": ["bars", "columns", "line", "stack", "matrix", "multiples", "table", "dots", "strip"], "description": "Kind of chart"}, "by": s("The column that makes the groups"), "value": s("The metric: count, sum:Column, avg:Column, median:Column, rate:Column=Value"), "metrics": list(s("A metric"), "Several metrics: side by side in bars, or the columns of a table"), "split": s("A second column, for stack, matrix, multiples or lines"), "highlight": s("The group to colour"), "top": {"type": "integer", "description": "Only the largest so many groups"}}),
+        json!({"kind": {"type": "string", "enum": ["bars", "columns", "line", "area", "stack", "matrix", "multiples", "table", "treemap", "donut", "scatter", "histogram", "deviation", "strip", "combo", "dots"], "description": "Chosen by the question: see the instructions. Not bars every time"}, "by": s("The column that makes the groups; for a histogram the number, for a scatter what each dot is"), "value": s("The metric: count, sum:Column, avg:Column, median:Column, rate:Column=Value"), "metrics": list(s("A metric"), "Several metrics: side by side in bars, or the columns of a table"), "split": s("A second column, for stack, matrix, multiples or lines"), "highlight": s("The group to colour"), "top": {"type": "integer", "description": "Only the largest so many groups"}}),
         &["kind", "by"],
         "The chart",
     );
@@ -72,6 +90,10 @@ fn story() -> Value {
             "lead": panel("The main chart"),
             "support": list(panel("A chart"), "Up to three more charts"),
             "table": panel("The ranked table, also used for the Detail page. Its chart has kind table"),
+            "page": s("Name of the first page on its tab, if there are several"),
+            "pages": list(object(json!({"name": s("Name on the tab: its subject, in a word or two"), "headline": sentence("The one thing this page says"), "briefs": list(object(json!({"text": s("Name of the figure"), "figure": s("The number, as a placeholder"), "note": s("Something to judge it by")}), &["text", "figure"], "A figure"), "Up to five key figures, if it needs any"), "charts": list(panel("A chart"), "One to five, the most important first")}), &["name", "charts"], "A page"), "Further pages, only if the readers need them"),
+            "extras": list(json!({"type": "string", "enum": ["analysis", "detail", "about"], "description": "A ready-made page"}), "Ready-made pages, only if asked for"),
+            "varied": b("False keeps every chart as asked for, even if all are bars"),
             "filters": list(s("A column"), "Up to four columns to filter by"),
             "footnote": s("Source, and anything readers must know about the data"),
             "rows": list(s("A word"), "What one row is and what many are, such as student, students"),
@@ -108,13 +130,13 @@ fn tools() -> Vec<Value> {
     t(
         "propose_designs",
         "Offers a few complete report designs for a story, with a picture of the layouts in their real colours and an id for each. They suit the subject, differ from each other, and stay away from every remembered report.",
-        json!({"data": data(), "sheet": sheet(), "story": story(), "count": n("How many, 1 to 6. Default 3"), "style": {"type": "string", "enum": crate::style::ALL, "description": "Only this layout. Professional: executive, analyst, briefing, scorecard. Bold: the others"}, "bold": b("Striking single pages instead of professional reports"), "accent": accent()}),
+        json!({"data": data(), "sheet": sheet(), "story": story(), "count": n("How many, 1 to 6. Default 3"), "style": {"type": "string", "enum": crate::style::ALL, "description": "Only this layout. Professional: executive, analyst, briefing, scorecard, mosaic, columns, sidebar. Bold: the others"}, "bold": b("Striking single pages instead of professional reports"), "accent": accent()}),
         &["data"],
         true,
     );
     t(
         "build_report",
-        "Writes a complete Power BI project from a data file: the data model, measures, live text and designed pages (overview, analysis, detail, about). Building again under the same name replaces that report.",
+        "Writes a complete Power BI project from a data file: the data model, measures, live text and one designed page, or as many as the story asks for. Building again under the same name replaces that report.",
         json!({"data": data(), "sheet": sheet(), "folder": s("Folder to write into. Keep the path short, such as C:\\Reports"), "name": s("Name of the report"), "design": s("The id of a proposed design, such as executive-1f3a"), "story": story(), "accent": accent()}),
         &["data", "folder", "name", "design"],
         false,
@@ -122,7 +144,7 @@ fn tools() -> Vec<Value> {
     t(
         "photograph_report",
         "Opens a throwaway copy of a project in Power BI Desktop, loads the data, photographs every page and, for reports built here, checks each number against the data file. Takes half a minute. Never touches the project or any open window.",
-        json!({"project": project(), "folder": s("Where to save the pictures. Default: beside the project"), "scale": n("1 to 3. Default 1.2")}),
+        json!({"project": project(), "folder": s("Where to save the pictures. Default: .tastemaker/previews beside the project"), "scale": n("1 to 3. Default 1.2")}),
         &["project"],
         false,
     );
@@ -245,7 +267,7 @@ fn tools() -> Vec<Value> {
     t(
         "change_visuals",
         "Changes visuals: position, size, title, kind, or the fields they show. Can delete them, too.",
-        json!({"project": project(), "changes": list(object(json!({"visual": s("Its name, from project_overview"), "page": s("Title of its page, if the name occurs on several"), "x": n("Left edge"), "y": n("Top edge"), "width": n("Width"), "height": n("Height"), "title": s("New title; empty hides it"), "type": s("New kind, such as bar"), "category": s("New column for the groups"), "values": list(s("A measure or number column"), "New values, in place of the old ones"), "series": s("New second grouping; empty removes it"), "delete": b("Delete it")}), &["visual"], "A change"), "The changes")}),
+        json!({"project": project(), "changes": list(object(json!({"visual": s("Its name, from project_overview"), "page": s("Title of its page, if the name occurs on several"), "x": n("Left edge"), "y": n("Top edge"), "width": n("Width"), "height": n("Height"), "title": s("New title; empty hides it"), "type": s("New kind, such as bar"), "category": s("New column for the groups"), "values": list(s("A measure or number column"), "New values, in place of the old ones"), "series": s("New second grouping; empty removes it"), "units": s("Units of the labels: none, thousands, millions or auto"), "decimals": n("Decimals of the labels, with units"), "slicer": s("For a slicer: dropdown, list, or single"), "delete": b("Delete it")}), &["visual"], "A change"), "The changes")}),
         &["project", "changes"],
         false,
     );

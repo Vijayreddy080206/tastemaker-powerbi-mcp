@@ -72,7 +72,7 @@ pub fn dress(d: &Direction, kind: &str, many: bool, main: bool, query: &Value, w
     let labels = one(json!({"show": yes(true), "fontFamily": typeface(&d.text), "fontSize": num(size), "color": paint(&k.ink), "labelDisplayUnits": num(1.0)}));
     let hidden = one(json!({"show": yes(false), "gridlineShow": yes(false), "showAxisTitle": yes(false), "start": num(0.0)}));
     let mut o = match kind {
-        "bar" | "column" | "waterfall" | "funnel" => json!({"categoryAxis": one(names), "valueAxis": hidden, "labels": labels, "legend": legend}),
+        "bar" | "column" | "waterfall" | "funnel" | "combo" => json!({"categoryAxis": one(names), "valueAxis": hidden, "labels": labels, "legend": legend}),
         "stacked_bar" | "stacked_column" => json!({"categoryAxis": one(names), "valueAxis": if many { one(scale) } else { hidden }, "labels": if many { off() } else { labels }, "legend": legend}),
         "bar_100" => json!({"categoryAxis": one(names), "valueAxis": hidden, "labels": one(json!({"show": yes(true), "fontFamily": typeface(&d.text), "fontSize": num(size), "labelPrecision": num(0.0)})), "legend": legend}),
         "line" | "area" => json!({"categoryAxis": one(names), "valueAxis": one(scale), "labels": off(), "legend": legend, "lineStyles": one(json!({"strokeWidth": num(3.0), "showMarker": yes(false)}))}),
@@ -125,7 +125,7 @@ pub fn dress(d: &Direction, kind: &str, many: bool, main: bool, query: &Value, w
     if ["line", "area"].contains(&kind) && query["queryState"].get("Series").is_none() {
         // A line takes its colour from the measure it shows.
         o["dataPoint"] = values.iter().enumerate().map(|(i, m)| json!({"properties": {"fill": paint(&d.data[i % d.data.len()])}, "selector": {"metadata": m}})).collect();
-    } else if many && query["queryState"].get("Series").is_none() && ["bar", "column", "stacked_bar", "stacked_column", "bar_100"].contains(&kind) {
+    } else if many && query["queryState"].get("Series").is_none() && ["bar", "column", "stacked_bar", "stacked_column", "bar_100", "combo"].contains(&kind) {
         o["dataPoint"] = values.iter().enumerate().map(|(i, m)| json!({"properties": {"fill": paint(&d.data[i % d.data.len()])}, "selector": {"metadata": m}})).collect();
     } else if kind == "scatter" {
         o["dataPoint"] = json!([{"properties": {"fill": paint(&k.accent)}}, {"properties": {"fill": paint(&k.accent)}, "selector": pbir::each()}]);
@@ -245,7 +245,7 @@ pub fn add(p: &Project, w: &Wish, accent: Option<&str>) -> Result<String> {
     let foot =
         tabbed.first().and_then(|x| find(&format!("definition/pages/{}/visuals/footnote/visual.json", x.0))).and_then(|v| v.pointer("/visual/objects/text")?.as_array()?.iter().find_map(|e| Some(e.pointer("/properties/text/expr/Literal/Value")?.as_str()?.trim_matches('\'').replace("''", "'")))).unwrap_or_default();
     let s = Story { kicker: typed(name), headline: typed(&w.subtitle), footnote: typed(&foot), ..Default::default() };
-    let mut q = Painter { page: id.clone(), from: -1.0, named: vec![], words: &words, t: &t, s: &s, d: &d, visuals: vec![], measures: vec![] };
+    let mut q = Painter { page: id.clone(), from: -1.0, frame: None, head: 0.0, says: None, named: vec![], words: &words, t: &t, s: &s, d: &d, visuals: vec![], measures: vec![] };
     let filters = &w.filters[..w.filters.len().min(4)];
     let (mut a, mut bar) = masthead(&mut q, &rooms, rooms.len().saturating_sub(1), filters.len())?;
     let slicer = kind_of("slicer")?;

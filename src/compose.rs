@@ -112,6 +112,17 @@ fn run(s: &str, family: &str, pt: f64, bold: bool) -> f64 {
     face(family, bold).run(s) * pt * 4.0 / 3.0
 }
 
+/// Groups with fewer rows than this are not ranked by an average.
+const FEW: usize = 5;
+
+/// Whether a ranking has to leave out tiny groups. One that the writer points at is never left out.
+fn thin(t: &Table, by: usize, m: &Metric, c: &Chart) -> bool {
+    let col = &t.cols[by];
+    let small = |l: usize| col.counts.get(l).is_some_and(|n| *n < FEW);
+    let named = c.highlight.as_deref().and_then(|h| t.level(by, h).ok()).is_some_and(small);
+    t.rows >= 200 && !named && matches!(m, Metric::Avg(_) | Metric::Median(_) | Metric::Rate(..)) && (0..col.levels.len()).any(small)
+}
+
 /// How many different months a date column has.
 fn months(c: &crate::data::Column) -> usize {
     c.num.iter().filter(|v| !v.is_nan()).map(|v| crate::live::month_of(*v as i64)).collect::<std::collections::HashSet<_>>().len()
@@ -184,6 +195,11 @@ struct Painter<'a> {
     /// The page being drawn, and where its content begins.
     page: String,
     from: f64,
+    /// Title and note for the next chart, which carries them itself, and the height they take.
+    frame: Option<Value>,
+    head: f64,
+    /// The sentence under the title, where a page has its own.
+    says: Option<Live>,
     /// Every metric used so far, in the order of use.
     named: Vec<Metric>,
     words: &'a Words<'a>,
@@ -223,7 +239,7 @@ impl<'a> Painter<'a> {
             self.metric(&m)?;
         }
         let name = format!("{} text", cap(&id.replace('-', " ")));
-        self.measure(Measure { name: name.clone(), dax: l.dax(self.t)?, format: None, folder: "Live text", hidden: false, image: false, says: "A sentence on the page. Its numbers follow the filters.".into(), expect: Some(self.words.of(l)?) })?;
+        self.measure(Measure { name: name.clone(), dax: l.dax(self.t)?, format: None, folder: "Live text", hidden: true, image: false, says: "A sentence on the page. Its numbers follow the filters.".into(), expect: Some(self.words.of(l)?) })?;
         Ok(json!({"expr": pbir::measure(&self.t.name, &name)}))
     }
 
@@ -234,6 +250,9 @@ impl<'a> Painter<'a> {
         let (x, y) = (r.x.max(0.0), r.y.max(0.0));
         let (w, h) = (r.w.min(self.d.width - x), r.h.min(self.d.height - y));
         let off = || one(json!({"show": yes(false)}));
+        if let Some(Value::Object(f)) = self.frame.take_if(|_| query.is_some()) {
+            f.into_iter().for_each(|(k, v)| frame[k] = v);
+        }
         for key in ["title", "background", "border", "dropShadow"] {
             if frame.get(key).is_none() {
                 frame[key] = off();
@@ -383,9 +402,17 @@ impl<'a> Painter<'a> {
     }
 
     /// A chart without its title. `size` is the size of its labels.
-    fn chart(&mut self, id: &str, r: R, c: &Chart, k: &Skin, size: f64, alt: &Live) -> Result<()> {
-        let (t, d) = (self.t, self.d);
-        let by = t.find(&c.by)?;
+    fn chart(&mut self, id: &str, r: R, c: &Chart, k: &Skin, label_pt: f64, alt: &Live) -> Result<()> {
+        let (t, d, size) = (self.t, self.d, label_pt);
+        let mut by = t.find(&c.by)?;
+        let spread;
+        let c = if c.kind == "histogram" {
+            by = t.ranges(by).unwrap_or(by);
+            spread = Chart { kind: "columns".into(), by: t.cols[by].name.clone(), value: "count".into(), ..Default::default() };
+            &spread
+        } else {
+            c
+        };
         let m = Metric::parse(t, &c.value)?;
         let me = self.metric(&m)?;
         self.metric(&Metric::Count)?;
@@ -414,7 +441,16 @@ impl<'a> Painter<'a> {
         }
         // Along an axis with an order of its own, leaving groups out would leave holes.
         if let Some(n) = c.top.filter(|n| !natural && *n < col.levels.len()) {
-            filters.push(pbir::filter_top(tab, id, &axis, &me, n));
+            let mut by_what = me.clone();
+            if thin(t, by, &m, c) {
+                // An average of one or two rows is not a ranking.
+                by_what = format!("{me} ranked");
+                self.measure(Measure { name: by_what.clone(), dax: format!("IF({} >= {FEW}, {})", cq(&Metric::Count.name(t)), cq(&me)), format: None, folder: "Drawings", hidden: true, image: false, says: "Ranks groups that are large enough to compare.".into(), expect: None })?;
+            }
+            filters.push(pbir::filter_top(tab, id, &axis, &by_what, n));
+        }
+        if col.missing > 0 && col.role != Role::Time && c.kind != "scatter" {
+            filters.push(pbir::filter_filled(tab, id, &axis, col.kind == crate::data::Kind::Text));
         }
         let cat = pbir::field(&pbir::column(tab, &axis), tab, &axis, true);
         let val = pbir::field(&pbir::measure(tab, &me), tab, &me, false);
@@ -438,17 +474,129 @@ impl<'a> Painter<'a> {
                 let v = m.eval(t, &[(by, Test::Is(l))]);
                 (v > 0.0 && v < 0.005) || (0.995..1.0).contains(&v)
             });
-        let labels = json!({"show": yes(true), "fontFamily": typeface(&d.text), "fontSize": num(size), "color": paint(&k.ink), "labelDisplayUnits": num(if big { 1000.0 } else { 1.0 }), "labelPrecision": num(if matches!(m, Metric::Avg(_)) && !m.coarse(t) { 2.0 } else if sharp { 1.0 } else { 0.0 })});
+        let labels =
+            json!({"show": yes(true), "fontFamily": typeface(&d.text), "fontSize": num(size), "color": paint(&k.ink), "labelDisplayUnits": num(if big { 1000.0 } else { 1.0 }), "labelPrecision": num(if m.percent(t) { 1.0 } else if matches!(m, Metric::Avg(_)) && !m.coarse(t) { 2.0 } else if sharp { 1.0 } else { 0.0 })});
         let hidden_axis = json!({"show": yes(false), "gridlineShow": yes(false), "showAxisTitle": yes(false), "start": num(0.0)});
         let none = || one(json!({"show": yes(false)}));
+        // On hover, readers see how many rows stand behind a value.
+        let rows_name = Metric::Count.name(t);
+        let hover = (m != Metric::Count).then(|| json!({"projections": [pbir::field(&pbir::measure(tab, &rows_name), tab, &rows_name, false)]}));
         let state = |extra: Value| {
             let mut q = json!({"Category": {"projections": [cat.clone()]}, "Y": {"projections": [val.clone()]}});
+            if let Some(h) = &hover {
+                q["Tooltips"] = h.clone();
+            }
             if let (Value::Object(q), Value::Object(e)) = (&mut q, extra) {
                 q.extend(e);
             }
             json!({"queryState": q, "sortDefinition": {"sort": [sort.clone()], "isDefaultSort": false}})
         };
         let (kind, query, objects) = match c.kind.as_str() {
+            "treemap" | "donut" => {
+                let mut q = json!({"queryState": {if c.kind == "donut" { "Category" } else { "Group" }: {"projections": [cat.clone()]}, if c.kind == "donut" { "Y" } else { "Values" }: {"projections": [val.clone()]}}});
+                q["sortDefinition"] = json!({"sort": [{"field": pbir::measure(tab, &me), "direction": "Descending"}], "isDefaultSort": false});
+                if let Some(h) = &hover {
+                    q["queryState"]["Tooltips"] = h.clone();
+                }
+                // The largest part is the strongest; the others step back, and stay dark enough for white words.
+                let mut order: Vec<usize> = (0..col.levels.len()).collect();
+                let size: Vec<f64> = order.iter().map(|l| m.eval(t, &[(by, Test::Is(*l))])).collect();
+                order.sort_by(|a, b| size[*b].total_cmp(&size[*a]));
+                let shade = |i: usize| if i == 0 { k.accent.clone() } else { reach(&pale(&k.bg, &k.accent, [0.85, 0.72, 0.62, 0.56][(i - 1).min(3)]), "#FFFFFF", if c.kind == "donut" { 1.5 } else { 3.2 }) };
+                let points: Vec<Value> = order.iter().enumerate().map(|(i, l)| json!({"properties": {"fill": paint(&shade(i))}, "selector": {"data": [{"scopeId": {"Comparison": {"ComparisonKind": 0, "Left": pbir::column(tab, &col.name), "Right": {"Literal": {"Value": pbir::literal(t, by, *l)}}}}}]}})).collect();
+                if c.kind == "donut" {
+                    let l = json!({"show": yes(true), "fontFamily": typeface(&d.text), "fontSize": num(label_pt), "color": paint(&k.ink), "labelStyle": text("Category, percent of total"), "percentageLabelPrecision": num(0.0), "position": text("outside")});
+                    ("donutChart", q, json!({"labels": one(l), "legend": none(), "slices": one(json!({"innerRadiusRatio": num(64.0)})), "dataPoint": points}))
+                } else {
+                    let l = json!({"show": yes(true), "fontFamily": typeface(&d.text), "fontSize": num(label_pt), "color": paint("#FFFFFF"), "labelDisplayUnits": num(if big { 1000.0 } else { 1.0 }), "labelPrecision": num(0.0)});
+                    ("treemap", q, json!({"labels": one(l.clone()), "categoryLabels": one(l), "legend": none(), "dataPoint": points}))
+                }
+            }
+            "scatter" => {
+                let mut roles = json!({"Category": {"projections": [cat.clone()]}});
+                let mut axes = vec![];
+                for (role, x) in ["X", "Y", "Size"].iter().zip(&c.metrics) {
+                    let x = Metric::parse(t, x)?;
+                    let n = self.metric(&x)?;
+                    roles[*role] = json!({"projections": [pbir::field(&pbir::measure(tab, &n), tab, &n, false)]});
+                    // Prices from 39 to 77,990 need steps that multiply, or every dot sits in one corner.
+                    let long = if let Metric::Avg(i) | Metric::Sum(i) | Metric::Median(i) = x {
+                        let mut v: Vec<f64> = t.cols[i].num.iter().copied().filter(|v| !v.is_nan()).collect();
+                        v.sort_by(f64::total_cmp);
+                        v.first().is_some_and(|f| *f > 0.0) && v[v.len() - 1] > 40.0 * v[v.len() / 2]
+                    } else {
+                        false
+                    };
+                    let mut a = font(&k.soft);
+                    for (key, v) in [("show", yes(true)), ("showAxisTitle", yes(true)), ("titleFontFamily", typeface(&d.text)), ("titleFontSize", num(label_pt)), ("titleColor", paint(&k.ink)), ("titleBold", yes(false)), ("gridlineShow", yes(true)), ("gridlineColor", paint(&k.line)), ("labelDisplayUnits", num(1.0))] {
+                        a[key] = v;
+                    }
+                    if long {
+                        a["axisScale"] = text("log");
+                        a["logAxisScale"] = yes(true);
+                    }
+                    axes.push(a);
+                }
+                if let Some(h) = &hover {
+                    roles["Tooltips"] = h.clone();
+                }
+                let few = (if col.levels.is_empty() { col.distinct } else { col.levels.len() }) <= 30;
+                let fill = json!([{"properties": {"fill": paint(&k.accent)}}, {"properties": {"fill": paint(&k.accent)}, "selector": pbir::each()}]);
+                let names = json!({"show": yes(few), "fontFamily": typeface(&d.text), "fontSize": num(8.5), "color": paint(&k.soft)});
+                (
+                    "scatterChart",
+                    json!({"queryState": roles}),
+                    json!({"categoryAxis": one(axes[0].clone()), "valueAxis": one(axes[1].clone()), "legend": none(), "dataPoint": fill, "fillPoint": one(json!({"show": yes(true)})), "categoryLabels": one(names), "bubbles": one(json!({"bubbleSize": num(if c.metrics.len() > 2 { 0.0 } else { -20.0 })}))}),
+                )
+            }
+            "deviation" => {
+                // Each group against the average of all: above to one side, below to the other.
+                let col_dax = format!("{}{}", tq(&t.name), cq(&axis));
+                let name = format!("{me} against average");
+                let sign = if matches!(m, Metric::Rate(..)) {
+                    "+0%;-0%;0%".to_string()
+                } else if m.percent(t) {
+                    "+0.0\\%;-0.0\\%;0\\%".into()
+                } else {
+                    "+#,0.##;-#,0.##;0".into()
+                };
+                self.measure(Measure {
+                    name: name.clone(),
+                    dax: format!("VAR own_value = {0} RETURN IF(NOT ISBLANK(own_value), own_value - CALCULATE({0}, ALLSELECTED({col_dax}{1})))", cq(&me), if pbir::sorted_apart(col) { format!(", {}{}", tq(&t.name), cq(&pbir::order_column(&col.name))) } else { String::new() }),
+                    format: Some(sign),
+                    folder: "Figures",
+                    hidden: false,
+                    image: false,
+                    says: format!("{me}, less the average of all groups in view."),
+                    expect: None,
+                })?;
+                let paint_name = format!("{} colour", cap(&id.replace('-', " ")));
+                self.measure(Measure { name: paint_name.clone(), dax: format!("IF({} >= 0, \"{}\", \"{}\")", cq(&name), k.accent, k.quiet), format: None, folder: "Drawings", hidden: true, image: false, says: "Chooses the colour of each bar.".into(), expect: None })?;
+                let mut q = state(json!({"Y": {"projections": [pbir::field(&pbir::measure(tab, &name), tab, &name, false)]}, "Tooltips": {"projections": [val.clone(), pbir::field(&pbir::measure(tab, &rows_name), tab, &rows_name, false)]}}));
+                if !natural {
+                    q["sortDefinition"]["sort"][0]["field"] = pbir::measure(tab, &name);
+                }
+                let mut axis0 = hidden_axis.clone();
+                axis0.as_object_mut().map(|a| a.remove("start"));
+                let mut l = labels.clone();
+                l["labelPrecision"] = num(if matches!(m, Metric::Rate(..)) { 0.0 } else { 1.0 });
+                (if natural { "clusteredColumnChart" } else { "clusteredBarChart" }, q, json!({"categoryAxis": one(axis_x), "valueAxis": one(axis0), "labels": one(l), "legend": none(), "dataPoint": [{"properties": {"fill": {"solid": {"color": {"expr": pbir::measure(tab, &paint_name)}}}}, "selector": pbir::each()}]}))
+            }
+            "combo" => {
+                let names = c.metrics.iter().take(2).map(|x| self.metric(&Metric::parse(t, x)?)).collect::<Result<Vec<_>>>()?;
+                let f = |n: &String| json!({"projections": [pbir::field(&pbir::measure(tab, n), tab, n, false)]});
+                let q = json!({"queryState": {"Category": {"projections": [cat.clone()]}, "Y": f(&names[0]), "Y2": f(&names[1])}, "sortDefinition": {"sort": [sort.clone()], "isDefaultSort": false}});
+                let mut legend = font(&k.soft);
+                for (key, v) in [("show", yes(true)), ("showTitle", yes(false)), ("position", text("Top"))] {
+                    legend[key] = v;
+                }
+                let points = json!([{"properties": {"fill": paint(&k.quiet)}, "selector": {"metadata": format!("{tab}.{}", names[0])}}, {"properties": {"fill": paint(&k.accent)}, "selector": {"metadata": format!("{tab}.{}", names[1])}}]);
+                (
+                    "lineClusteredColumnComboChart",
+                    q,
+                    json!({"categoryAxis": one(axis_x), "valueAxis": one(json!({"show": yes(false), "secShow": yes(false), "gridlineShow": yes(false), "showAxisTitle": yes(false), "start": num(0.0)})), "labels": none(), "legend": one(legend), "dataPoint": points, "lineStyles": one(json!({"strokeWidth": num(3.0), "showMarker": yes(true)}))}),
+                )
+            }
             "bars" | "columns" | "multiples" => {
                 if c.metrics.len() > 1 && c.kind != "multiples" {
                     // Several measures side by side, told apart by shade.
@@ -470,6 +618,10 @@ impl<'a> Painter<'a> {
                     return Ok(());
                 }
                 let color = self.highlight(id, c, by, &me, k)?;
+                if c.kind == "columns" && c.value == "count" && col.of.is_some() {
+                    // Ranges of one number touch each other.
+                    axis_x["innerPadding"] = num(6.0);
+                }
                 let mut extra = json!({});
                 let mut o = json!({"categoryAxis": one(axis_x), "valueAxis": one(hidden_axis), "labels": one(labels), "legend": none(), "dataPoint": [{"properties": {"fill": color}, "selector": pbir::each()}]});
                 if let (Some(s), "multiples") = (split, c.kind.as_str()) {
@@ -499,7 +651,7 @@ impl<'a> Painter<'a> {
                 let extra = json!({"Series": {"projections": [pbir::field(&pbir::column(tab, &sc.name), tab, &sc.name, false)]}});
                 ("hundredPercentStackedBarChart", state(extra), json!({"categoryAxis": one(axis_x), "valueAxis": one(hidden_axis), "labels": one(json!({"show": yes(true), "fontFamily": typeface(&d.text), "fontSize": num(size), "labelPrecision": num(0.0)})), "legend": one(legend), "dataPoint": points}))
             }
-            "line" => {
+            "line" | "area" => {
                 let mut left = font(&k.soft);
                 for (key, v) in [("show", yes(true)), ("showAxisTitle", yes(false)), ("gridlineShow", yes(true)), ("gridlineColor", paint(&k.line)), ("start", num(0.0))] {
                     left[key] = v;
@@ -510,7 +662,7 @@ impl<'a> Painter<'a> {
                     o["legend"] = none();
                     o["dataPoint"] = one(json!({"fill": paint(&k.accent)}));
                 }
-                ("lineChart", state(extra), o)
+                (if c.kind == "area" { "areaChart" } else { "lineChart" }, state(extra), o)
             }
             "matrix" => {
                 let s = &t.cols[split.unwrap_or(by)];
@@ -577,12 +729,14 @@ impl<'a> Painter<'a> {
         let px = |s: &str, bold: bool| run(s, &self.d.text, size, bold);
         let word = |s: &str| s.split(' ').map(|w| px(w, false)).fold(0.0, f64::max);
         // Power BI draws pictures in a table up to 150 pixels wide.
-        let bar = (w * 0.3).clamp(80.0, 168.0).round();
+        let long = col.levels.iter().take(400).map(|l| px(l, false)).fold(0.0, f64::max) + 18.0;
+        // Names come first: a bar can be short, a name cannot be cut.
+        let bar = (w * 0.3).min(w - 14.0 - long - 96.0 * metrics.len() as f64).clamp(58.0, 168.0).round();
         let room = w - bar - 14.0;
         let time = col.role == Role::Time;
         let label = if time { "Month".to_string() } else { col.label() };
         let names = col.levels.iter().take(400).map(|l| px(l, false)).fold(word(&label).max(px(&label, false).min(room * 0.2)).max(if time { px("May 2024", false) } else { 0.0 }), f64::max) + 16.0;
-        let mut first = names.clamp(64.0, (room * 0.4).max(64.0));
+        let mut first = names.clamp(64.0, (room * 0.62).max(64.0));
         // A column cannot do without its figures and the longest word of its name.
         let need = |m: &Metric| (px(&m.shown(t), c.totals).max(word(&m.name(t))) + 16.0).max(54.0);
         while metrics.len() > 1 && first + metrics.iter().map(need).sum::<f64>() > room {
@@ -612,6 +766,8 @@ impl<'a> Painter<'a> {
         let rank = self.metric(&main)?;
         let Plan { metrics, first, each, bar: wide, head, row, foot, rows } = self.plan(c, r.w, size)?;
         let mut r = r;
+        let above = std::mem::take(&mut self.head);
+        let head = head + above;
         if self.d.calm() {
             // End on a whole row: half a line of figures looks like a mistake.
             let fits = (((r.h - head - foot) / row).floor().max(1.0) as usize).min(rows);
@@ -1086,7 +1242,11 @@ pub fn suits(kind: &str, t: &Table, s: &Story) -> f64 {
     let levels = t.find(&s.lead.chart.by).map(|i| t.cols[i].levels.len()).unwrap_or(0);
     let timed = t.cols.iter().any(|c| c.role == Role::Time);
     match kind {
-        "executive" => 0.9,
+        "executive" => 0.8,
+        "mosaic" | "columns" if s.support.len() < 2 => 0.0,
+        "mosaic" => 0.86,
+        "columns" => 0.82,
+        "sidebar" => 0.84,
         "analyst" => 0.6 + 0.08 * s.filters.len().min(4) as f64,
         "briefing" => {
             if timed {
@@ -1138,7 +1298,7 @@ pub fn suits(kind: &str, t: &Table, s: &Story) -> f64 {
 
 pub fn build(words: &Words, s: &Story, d: &Direction) -> Result<Report> {
     let t = words.t;
-    let mut p = Painter { page: PAGE.into(), from: -1.0, named: vec![], words, t, s, d, visuals: vec![], measures: vec![] };
+    let mut p = Painter { page: PAGE.into(), from: -1.0, frame: None, head: 0.0, says: None, named: vec![], words, t, s, d, visuals: vec![], measures: vec![] };
     let mut rooms = vec![];
     match d.archetype.as_str() {
         "broadsheet" => broadsheet(&mut p)?,
