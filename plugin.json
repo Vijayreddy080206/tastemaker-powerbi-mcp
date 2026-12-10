@@ -1,0 +1,26 @@
+{
+  "name": "tastemaker",
+  "displayName": "Tastemaker for Power BI",
+  "version": "1.0.0",
+  "description": "A Power BI expert with taste. Designs professional reports from CSV and Excel files, gives old dashboards a new look, and looks after models, measures and DAX.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Design a professional dashboard from my Excel file",
+    "Make my existing Power BI report look professional",
+    "Review my Power BI model and fix what is safe to fix"
+  ],
+  "keywords": [
+    "power bi",
+    "dashboard",
+    "report",
+    "dax",
+    "data",
+    "design",
+    "mcp"
+  ],
+  "author": {
+    "name": "Tastemaker contributors"
+  },
+  "repository": "https://github.com/Vijayreddy080206/tastemaker-powerbi-mcp",
+  "license": "MIT"
+}

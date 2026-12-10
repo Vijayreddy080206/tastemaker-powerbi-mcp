@@ -1,0 +1,106 @@
+{
+  "rows": [
+    "student",
+    "students"
+  ],
+  "names": {
+    "rate:Placement=Yes": "Students placed",
+    "avg:CGPA": "Average CGPA"
+  },
+  "kicker": "Campus placement, {count} students",
+  "headline": {
+    "text": "Clear three bars and a job is all but certain",
+    "when": [
+      "{rate:Placement=Yes where Conditions met=3} > 0.95"
+    ],
+    "else": "{rate:Placement=Yes where Conditions met=3} of students who clear all three bars are placed"
+  },
+  "standfirst": "The bars: 8 for communication, a CGPA of 8, and two finished projects. Of the {count where Conditions met=3} students who cleared all three, {rate:Placement=Yes where Conditions met=3|%1} were placed. Clearing two gave {rate:Placement=Yes where Conditions met=2}, and one gave {rate:Placement=Yes where Conditions met=1}.",
+  "hero": {
+    "figure": "{rate:Placement=Yes where Conditions met=3|%1}",
+    "text": {
+      "text": "of students who cleared all three bars were placed. Of the {count where Conditions met=0} who cleared none, not one was.",
+      "when": [
+        "{rate:Placement=Yes where Conditions met=0} = 0"
+      ],
+      "else": "of students who cleared all three bars were placed. Of those who cleared none, {rate:Placement=Yes where Conditions met=0} were."
+    }
+  },
+  "lead": {
+    "title": "Share of students placed, by number of bars cleared",
+    "chart": {
+      "kind": "columns",
+      "by": "Conditions met",
+      "value": "rate:Placement=Yes",
+      "highlight": "3"
+    }
+  },
+  "support": [
+    {
+      "title": "Communication: the bar is 8",
+      "note": "Share placed, by communication score",
+      "chart": {
+        "kind": "columns",
+        "by": "Communication_Skills",
+        "value": "rate:Placement=Yes",
+        "highlight": ">=8"
+      }
+    },
+    {
+      "title": "Projects: the bar is two",
+      "note": "Share placed, by projects completed",
+      "chart": {
+        "kind": "columns",
+        "by": "Projects_Completed",
+        "value": "rate:Placement=Yes",
+        "highlight": ">=2"
+      }
+    },
+    {
+      "title": "An internship made no difference",
+      "note": "Share placed, with and without an internship",
+      "chart": {
+        "kind": "bars",
+        "by": "Internship_Experience",
+        "value": "rate:Placement=Yes"
+      }
+    }
+  ],
+  "briefs": [
+    {
+      "figure": "{rate:Placement=Yes}",
+      "text": "of all students were placed, {count where Placement=Yes} of {count}"
+    },
+    {
+      "figure": "{share where Conditions met=3}",
+      "text": "of students clear all three bars, {count where Conditions met=3} in all"
+    },
+    {
+      "figure": "{rate:Placement=Yes where CGPA>=8}",
+      "text": "of students with a CGPA of 8 or more were placed, against {rate:Placement=Yes where CGPA<8} of the rest"
+    },
+    {
+      "figure": "{count where Conditions met=2}",
+      "text": "students are one bar short"
+    }
+  ],
+  "table": {
+    "title": "Colleges, by share of students placed",
+    "chart": {
+      "kind": "table",
+      "by": "College_ID",
+      "value": "rate:Placement=Yes",
+      "metrics": [
+        "count",
+        "rate:Placement=Yes",
+        "avg:CGPA",
+        "avg:Communication_Skills",
+        "avg:Projects_Completed"
+      ]
+    }
+  },
+  "filters": [
+    "Internship_Experience"
+  ],
+  "footnote": "Source: CollegePlacement.csv. Previous semester result is left out because it repeats CGPA almost exactly. A rule this clean suggests the data was generated, so test it on your own students."
+}

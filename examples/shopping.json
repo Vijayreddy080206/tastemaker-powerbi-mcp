@@ -1,0 +1,115 @@
+{
+  "names": {
+    "rate:Subscription Status=Yes": "Subscribers",
+    "rate:Discount Applied=Yes": "Discounted orders",
+    "sum:Purchase Amount (USD)": "Revenue",
+    "avg:Purchase Amount (USD)": "Average order",
+    "avg:Review Rating": "Average review"
+  },
+  "kicker": "Customer shopping behaviour",
+  "headline": {
+    "text": "All {count where Subscription Status=Yes} subscribers are men. None of the {count where Gender=Female} women subscribes or has had a discount.",
+    "when": [
+      "{count where Gender=Female} > 0",
+      "{rate:Subscription Status=Yes where Gender=Female} = 0",
+      "{rate:Discount Applied=Yes where Gender=Female} = 0"
+    ],
+    "else": "{rate:Subscription Status=Yes} of customers subscribe, and {rate:Discount Applied=Yes} of orders carried a discount."
+  },
+  "lead": {
+    "title": "Subscriptions and discounts reach men only",
+    "note": "Share of customers, by gender",
+    "chart": {
+      "kind": "bars",
+      "by": "Gender",
+      "value": "rate:Subscription Status=Yes",
+      "metrics": [
+        "rate:Subscription Status=Yes",
+        "rate:Discount Applied=Yes"
+      ]
+    }
+  },
+  "support": [
+    {
+      "title": "Clothing is the largest category",
+      "note": "Revenue, by category",
+      "chart": {
+        "kind": "bars",
+        "by": "Category",
+        "value": "sum:Purchase Amount (USD)",
+        "highlight": "max"
+      }
+    },
+    {
+      "title": "Order value is steady through the year",
+      "note": "Average order, by season",
+      "chart": {
+        "kind": "columns",
+        "by": "Season",
+        "value": "avg:Purchase Amount (USD)"
+      }
+    },
+    {
+      "title": "Delivery options are used about equally",
+      "note": "Customers, by shipping type",
+      "chart": {
+        "kind": "bars",
+        "by": "Shipping Type",
+        "value": "count"
+      }
+    }
+  ],
+  "briefs": [
+    {
+      "text": "Revenue",
+      "figure": "{sum:Purchase Amount (USD)}",
+      "note": "{avg:Purchase Amount (USD)} per order"
+    },
+    {
+      "text": "Customers",
+      "figure": "{count}",
+      "note": "{rate:Gender=Male} men, {rate:Gender=Female} women"
+    },
+    {
+      "text": "Subscribers",
+      "figure": "{rate:Subscription Status=Yes}",
+      "note": "{count where Subscription Status=Yes} customers"
+    },
+    {
+      "text": "Discounted orders",
+      "figure": "{rate:Discount Applied=Yes}",
+      "note": "{count where Discount Applied=Yes} orders"
+    },
+    {
+      "text": "Average review",
+      "figure": "{avg:Review Rating}",
+      "note": "out of 5"
+    }
+  ],
+  "table": {
+    "title": "Items by revenue",
+    "chart": {
+      "kind": "table",
+      "by": "Item Purchased",
+      "value": "sum:Purchase Amount (USD)",
+      "metrics": [
+        "count",
+        "sum:Purchase Amount (USD)",
+        "avg:Purchase Amount (USD)",
+        "rate:Discount Applied=Yes",
+        "avg:Review Rating"
+      ]
+    }
+  },
+  "versus": [
+    "Gender",
+    "Female",
+    "Male"
+  ],
+  "filters": [
+    "Gender",
+    "Category",
+    "Season"
+  ],
+  "footnote": "Source: Shopping_behavior_updated.csv. Discount Applied and Promo Code Used are identical in every row, so only one is shown."
+}

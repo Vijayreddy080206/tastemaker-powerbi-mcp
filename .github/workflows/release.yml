@@ -1,0 +1,27 @@
+# Push a tag such as v1.0.0 to build the program and publish it on the Releases page.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update
+      - run: cargo test
+      - run: cargo build --release
+      - shell: pwsh
+        run: |
+          Copy-Item target/release/tastemaker.exe .
+          (Get-FileHash tastemaker.exe -Algorithm SHA256).Hash.ToLower() + "  tastemaker.exe" | Out-File tastemaker.exe.sha256 -Encoding ascii
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$env:TAG" tastemaker.exe tastemaker.exe.sha256 --title "Tastemaker $env:TAG" --notes-file CHANGELOG.md

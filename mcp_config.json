@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "tastemaker": {
+      "command": "cmd",
+      "args": [
+        "/c",
+        "scripts\\start.cmd"
+      ],
+      "timeoutSeconds": 600
+    }
+  }
+}

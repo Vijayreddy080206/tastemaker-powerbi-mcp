@@ -1,0 +1,64 @@
+{
+  "names": {
+    "rate:Subscription Status=Yes": "Subscribers",
+    "rate:Discount Applied=Yes": "Orders with a discount",
+    "sum:Purchase Amount (USD)": "Revenue",
+    "avg:Purchase Amount (USD)": "Average order",
+    "avg:Review Rating": "Average review"
+  },
+  "kicker": "Shopping habits of {count} customers",
+  "headline": {
+    "text": "Not one of {count where Gender=Female} women has a subscription",
+    "when": ["{count where Gender=Female} > 0", "{rate:Subscription Status=Yes where Gender=Female} = 0"],
+    "else": "{rate:Subscription Status=Yes where Gender=Female} of women have a subscription, against {rate:Subscription Status=Yes where Gender=Male} of men"
+  },
+  "standfirst": {
+    "text": "{rate:Subscription Status=Yes where Gender=Male|Ten} men subscribe. Women spend as much on an order ({avg:Purchase Amount (USD) where Gender=Female}, against {avg:Purchase Amount (USD) where Gender=Male} for men), but none of their orders carried a discount.",
+    "when": ["{count where Gender=Female} > 0", "{rate:Discount Applied=Yes where Gender=Female} = 0"],
+    "else": "An average order is {avg:Purchase Amount (USD)}. {rate:Discount Applied=Yes} of orders carried a discount."
+  },
+  "hero": {
+    "figure": "{count where Gender=Female and Subscription Status=Yes}",
+    "text": "subscribers among {count where Gender=Female} women. Among {count where Gender=Male} men there are {count where Gender=Male and Subscription Status=Yes}."
+  },
+  "lead": {
+    "title": "Customers with a subscription, out of every 100",
+    "chart": { "kind": "dots", "by": "Gender", "value": "rate:Subscription Status=Yes" }
+  },
+  "support": [
+    {
+      "title": {
+        "text": "Every discount went to a man",
+        "when": ["{rate:Discount Applied=Yes where Gender=Female} = 0"],
+        "else": "Share of orders with a discount"
+      },
+      "chart": { "kind": "stack", "by": "Gender", "split": "Discount Applied" }
+    },
+    {
+      "title": "{rate:Category=Clothing} of orders are for clothing",
+      "chart": { "kind": "bars", "by": "Category", "value": "sum:Purchase Amount (USD)", "highlight": "Clothing" }
+    },
+    {
+      "title": "The season hardly changes what people spend",
+      "chart": { "kind": "columns", "by": "Season", "value": "avg:Purchase Amount (USD)" }
+    }
+  ],
+  "briefs": [
+    { "figure": "{sum:Purchase Amount (USD)}", "text": "spent in all, {avg:Purchase Amount (USD)} an order" },
+    { "figure": "{rate:Gender=Female}", "text": "of customers are women, {count where Gender=Female} of {count}" },
+    { "figure": "{rate:Discount Applied=Yes where Subscription Status=Yes}", "text": "of subscribers had a discount, against {rate:Discount Applied=Yes where Subscription Status=No} of everyone else" },
+    { "figure": "{avg:Review Rating}", "text": "is the average review, out of 5" }
+  ],
+  "table": {
+    "title": "Every item, by revenue",
+    "chart": {
+      "kind": "table",
+      "by": "Item Purchased",
+      "value": "sum:Purchase Amount (USD)",
+      "metrics": ["count", "sum:Purchase Amount (USD)", "avg:Purchase Amount (USD)", "rate:Discount Applied=Yes", "avg:Review Rating"]
+    }
+  },
+  "versus": ["Gender", "Female", "Male"],
+  "filters": ["Season", "Category"],
+  "footnote": "Source: Shopping_behavior_updated.csv. Discount Applied and Promo Code Used are identical in every row, so only one is shown."
+}

@@ -1,0 +1,107 @@
+{
+  "rows": [
+    "student",
+    "students"
+  ],
+  "names": {
+    "rate:Placement=Yes": "Students placed",
+    "avg:CGPA": "Average CGPA",
+    "avg:Communication_Skills": "Average communication score",
+    "avg:Projects_Completed": "Average projects"
+  },
+  "kicker": "Campus placement",
+  "headline": {
+    "text": "Students who meet three conditions are almost always placed: a communication score of 8, a CGPA of 8 and two finished projects.",
+    "when": [
+      "{rate:Placement=Yes where Conditions met=3} > 0.95"
+    ],
+    "else": "{rate:Placement=Yes where Conditions met=3} of students who meet all three conditions are placed."
+  },
+  "lead": {
+    "title": "Placement depends on meeting all three conditions",
+    "note": "Share of students placed, by number of conditions met",
+    "chart": {
+      "kind": "columns",
+      "by": "Conditions met",
+      "value": "rate:Placement=Yes",
+      "highlight": "3"
+    }
+  },
+  "support": [
+    {
+      "title": "Communication: the threshold is 8",
+      "note": "Share placed, by communication score",
+      "chart": {
+        "kind": "columns",
+        "by": "Communication_Skills",
+        "value": "rate:Placement=Yes",
+        "highlight": ">=8"
+      }
+    },
+    {
+      "title": "Projects: the threshold is two",
+      "note": "Share placed, by projects completed",
+      "chart": {
+        "kind": "columns",
+        "by": "Projects_Completed",
+        "value": "rate:Placement=Yes",
+        "highlight": ">=2"
+      }
+    },
+    {
+      "title": "Internships make no measurable difference",
+      "note": "Share placed, with and without an internship",
+      "chart": {
+        "kind": "bars",
+        "by": "Internship_Experience",
+        "value": "rate:Placement=Yes"
+      }
+    }
+  ],
+  "briefs": [
+    {
+      "text": "Students",
+      "figure": "{count}",
+      "note": "100 colleges"
+    },
+    {
+      "text": "Placed",
+      "figure": "{rate:Placement=Yes}",
+      "note": "{count where Placement=Yes} students"
+    },
+    {
+      "text": "Meet all conditions",
+      "figure": "{share where Conditions met=3}",
+      "note": "{count where Conditions met=3} students, {rate:Placement=Yes where Conditions met=3|%1} placed"
+    },
+    {
+      "text": "One condition short",
+      "figure": "{count where Conditions met=2}",
+      "note": "{rate:Placement=Yes where Conditions met=2} of them placed"
+    },
+    {
+      "text": "CGPA of 8 or more",
+      "figure": "{rate:Placement=Yes where CGPA>=8}",
+      "note": "placed, against {rate:Placement=Yes where CGPA<8} of the rest"
+    }
+  ],
+  "table": {
+    "title": "Colleges by share of students placed",
+    "chart": {
+      "kind": "table",
+      "by": "College_ID",
+      "value": "rate:Placement=Yes",
+      "metrics": [
+        "count",
+        "rate:Placement=Yes",
+        "avg:CGPA",
+        "avg:Communication_Skills",
+        "avg:Projects_Completed"
+      ]
+    }
+  },
+  "filters": [
+    "Internship_Experience"
+  ],
+  "footnote": "Source: CollegePlacement.csv. The pattern is so regular that the data was probably generated."
+}
